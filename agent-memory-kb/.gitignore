@@ -1,0 +1,14 @@
+target/
+data/
+frontend/node_modules/
+frontend/dist/
+application-local.yml
+scripts/.local-credentials.ps1
+
+# 前端构建产物 —— 由 mvn package 现场生成，不入库。
+# 入库会造成「jar 里的界面」与「仓库里的界面」两份，且极易不一致：
+# 改了源码忘了重建，仓库里的旧产物会被打进 jar。
+src/main/resources/static/
+
+# 发布包产物（zip 与暂存目录）
+dist/

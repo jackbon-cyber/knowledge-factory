@@ -1,0 +1,25 @@
+target/
+build/
+out/
+*.class
+*.jar
+*.war
+*.log
+
+node_modules/
+.venv/
+venv/
+__pycache__/
+
+.idea/
+.vscode/
+*.iml
+.DS_Store
+
+# Chroma 本地数据目录（运行时产物，不入库）
+agent-memory-kb/data/
+agent-memory-kb/chroma/
+
+# 构建与发布产物
+dist/
+agent-memory-kb/target/
