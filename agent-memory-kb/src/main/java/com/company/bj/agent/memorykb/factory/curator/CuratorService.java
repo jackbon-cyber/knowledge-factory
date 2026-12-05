@@ -11,14 +11,11 @@ import com.company.bj.agent.memorykb.factory.provenance.ProvenanceService;
 import com.company.bj.agent.memorykb.factory.provenance.SourceRef;
 import com.company.bj.agent.memorykb.factory.trace.AgentTrace;
 import com.company.bj.agent.memorykb.factory.trace.AgentTraceRepository;
-import com.company.bj.agent.memorykb.knowledge.IngestionService;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
-import org.slf4j.Logger;
+import java.util.UUID;import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -57,8 +54,8 @@ public class CuratorService {
     /** 信源权威判定服务。 */
     private final ProvenanceService provenance;
 
-    /** 摄取服务，写入向量库。 */
-    private final IngestionService ingestion;
+    /** 知识正文写入端口，写入向量库。 */
+    private final KnowledgeContentWriter contentWriter;
 
     /**
      * 构造策展服务。
@@ -68,17 +65,17 @@ public class CuratorService {
      * @param items       条目仓储
      * @param runs        运行记录仓储
      * @param provenance  信源服务
-     * @param ingestion   摄取服务，写入向量库
+     * @param contentWriter 知识正文写入端口，写入向量库
      */
     public CuratorService(KnowledgeFlagRepository flags, AgentTraceRepository traces,
                           KnowledgeItemRepository items, CuratorRunRepository runs,
-                          ProvenanceService provenance, IngestionService ingestion) {
+                          ProvenanceService provenance, KnowledgeContentWriter contentWriter) {
         this.flags = flags;
         this.traces = traces;
         this.items = items;
         this.runs = runs;
         this.provenance = provenance;
-        this.ingestion = ingestion;
+        this.contentWriter = contentWriter;
     }
 
     /**
@@ -263,16 +260,11 @@ public class CuratorService {
      * @param item 已写入的条目
      */
     private void writeVectorContent(CurationPlan plan, KnowledgeItem item) {
-        if (ingestion == null) {
-            log.info("摄取服务不可用，条目 {} 的向量正文待补偿写入", item.id());
+        if (contentWriter == null) {
+            log.info("知识正文写入端口不可用，条目 {} 的向量正文待补偿写入", item.id());
             return;
         }
-        // 摄取服务按 documentId + "#" + sequence 派生切片标识，幂等 ——
-        // 重复策展同一条目不会让集合记录数增长。
-        String fileName = item.documentId() + ".txt";
-        byte[] bytes = (plan.title() + "\n\n" + plan.content())
-                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        ingestion.ingest(item.documentId(), fileName, bytes, Map.of());
+        contentWriter.write(item.documentId(), plan.title(), plan.content());
     }
 
     /**

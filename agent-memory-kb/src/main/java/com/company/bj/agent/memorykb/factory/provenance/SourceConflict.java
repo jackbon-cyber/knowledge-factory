@@ -33,7 +33,7 @@ public record SourceConflict(String topic, List<String> sourceIds,
             throw new IllegalArgumentException("conflict topic must not be blank");
         }
         if (sourceIds == null || sourceIds.size() < 2) {
-            throw new IllegalArgumentException("a conflict needs at least two sources");
+            throw new IllegalArgumentException("冲突至少需要两个信源");
         }
         return new SourceConflict(topic, List.copyOf(sourceIds), recordedAt, false, null);
     }

@@ -4,7 +4,9 @@ import com.company.bj.agent.memorykb.agent.CuratorAgentFactory;
 import com.company.bj.agent.memorykb.config.AgentProperties;
 import com.company.bj.agent.memorykb.factory.curator.CuratorRunRepository;
 import com.company.bj.agent.memorykb.factory.curator.CuratorService;
+import com.company.bj.agent.memorykb.factory.curator.IngestionContentWriter;
 import com.company.bj.agent.memorykb.factory.curator.JdbcCuratorRunRepository;
+import com.company.bj.agent.memorykb.factory.curator.KnowledgeContentWriter;
 import com.company.bj.agent.memorykb.factory.flag.JdbcKnowledgeFlagRepository;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
 import com.company.bj.agent.memorykb.factory.item.JdbcKnowledgeItemRepository;
@@ -90,6 +92,19 @@ public class KnowledgeFactoryConfiguration {
     }
 
     /**
+     * 提供知识正文写入端口。
+     *
+     * <p>复用既有摄取管线，向量库写入零改动。
+     *
+     * @param ingestion 摄取服务
+     * @return 内容写入端口
+     */
+    @Bean
+    public KnowledgeContentWriter knowledgeContentWriter(IngestionService ingestion) {
+        return new IngestionContentWriter(ingestion);
+    }
+
+    /**
      * 提供策展服务。
      *
      * <p><b>唯一持有知识写入路径的组件</b>。
@@ -99,14 +114,15 @@ public class KnowledgeFactoryConfiguration {
      * @param items      条目仓储
      * @param runs       运行记录仓储
      * @param provenance 信源服务
-     * @param ingestion  摄取服务，写入向量库
+     * @param contentWriter 知识正文写入端口
      * @return 策展服务
      */
     @Bean
     public CuratorService curatorService(KnowledgeFlagRepository flags, AgentTraceRepository traces,
                                          KnowledgeItemRepository items, CuratorRunRepository runs,
-                                         ProvenanceService provenance, IngestionService ingestion) {
-        return new CuratorService(flags, traces, items, runs, provenance, ingestion);
+                                         ProvenanceService provenance,
+                                         KnowledgeContentWriter contentWriter) {
+        return new CuratorService(flags, traces, items, runs, provenance, contentWriter);
     }
 
     /**
