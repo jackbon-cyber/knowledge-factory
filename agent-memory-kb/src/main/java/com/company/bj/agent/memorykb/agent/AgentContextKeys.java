@@ -23,6 +23,9 @@ public final class AgentContextKeys {
     /** 引用收集器在 {@code RuntimeContext.extras} 中的键名。 */
     public static final String CITATION_COLLECTOR = "memorykb.citation.collector";
 
+    /** 运行轨迹采集器在 {@code RuntimeContext.extras} 中的键名。 */
+    public static final String TRACE_COLLECTOR = "memorykb.trace.collector";
+
     private AgentContextKeys() {
     }
 }

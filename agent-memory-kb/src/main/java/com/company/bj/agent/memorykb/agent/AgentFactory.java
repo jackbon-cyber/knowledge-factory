@@ -1,6 +1,8 @@
 package com.company.bj.agent.memorykb.agent;
 
 import com.company.bj.agent.memorykb.config.AgentProperties;
+import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
+import com.company.bj.agent.memorykb.factory.flag.ReportKnowledgeGapTool;
 import com.company.bj.agent.memorykb.knowledge.KnowledgeRetriever;
 import com.company.bj.agent.memorykb.memory.LongTermStore;
 import com.company.bj.agent.memorykb.memory.ScopeResolver;
@@ -35,9 +37,13 @@ public class AgentFactory {
     private final KnowledgeRetriever retriever;
     private final LongTermStore longTermStore;
     private final ScopeResolver resolver;
+    private final KnowledgeFlagRepository flagRepository;
 
     /**
      * 构造智能体工厂。
+     *
+     * <p><b>保留此重载是为了向后兼容</b>：不装配缺口上报工具时，
+     * 工厂行为与引入知识工厂之前完全一致。
      *
      * @param props         智能体配置
      * @param model         对话模型
@@ -47,15 +53,36 @@ public class AgentFactory {
      */
     public AgentFactory(AgentProperties props, Model model, KnowledgeRetriever retriever,
         LongTermStore longTermStore, ScopeResolver resolver) {
+        this(props, model, retriever, longTermStore, resolver, null);
+    }
+
+    /**
+     * 构造智能体工厂。
+     *
+     * @param props         智能体配置
+     * @param model         对话模型
+     * @param retriever     知识库检索端口
+     * @param longTermStore 长期记忆存储
+     * @param resolver      作用域解析器
+     * @param flagRepository 缺口标记仓储，用于装配缺口上报工具
+     */
+    public AgentFactory(AgentProperties props, Model model, KnowledgeRetriever retriever,
+        LongTermStore longTermStore, ScopeResolver resolver,
+        KnowledgeFlagRepository flagRepository) {
         this.props = props;
         this.model = model;
         this.retriever = retriever;
         this.longTermStore = longTermStore;
         this.resolver = resolver;
+        this.flagRepository = flagRepository;
     }
 
     /**
      * 装配一个 {@link ReActAgent}。
+     *
+     * <p><b>工具集合里不含任何写知识库的工具</b> ——
+     * 业务智能体对知识库只读，「干活的不改库」这条纪律靠装配隔离保证
+     * （见 design.md D1）：不装配 = 物理上不具备这个能力。
      *
      * @return 装配好的智能体
      */
@@ -63,6 +90,9 @@ public class AgentFactory {
         Toolkit toolkit = new Toolkit();
         toolkit.registerTool(new KnowledgeSearchTool(retriever));
         toolkit.registerTool(new LongTermMemoryTool(longTermStore, resolver));
+        if (flagRepository != null) {
+            toolkit.registerTool(new ReportKnowledgeGapTool(props.getName(), flagRepository));
+        }
 
         return ReActAgent.builder()
             .name(props.getName())

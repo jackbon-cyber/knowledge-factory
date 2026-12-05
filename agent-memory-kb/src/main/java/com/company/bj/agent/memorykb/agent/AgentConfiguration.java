@@ -1,6 +1,8 @@
 package com.company.bj.agent.memorykb.agent;
 
 import com.company.bj.agent.memorykb.config.AgentProperties;
+import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
+import com.company.bj.agent.memorykb.factory.trace.AgentTraceRepository;
 import com.company.bj.agent.memorykb.knowledge.KnowledgeRetriever;
 import com.company.bj.agent.memorykb.memory.LongTermStore;
 import com.company.bj.agent.memorykb.memory.ScopeResolver;
@@ -46,12 +48,15 @@ public class AgentConfiguration {
      * @param retriever     知识库检索端口
      * @param longTermStore 长期记忆存储
      * @param resolver      作用域解析器
+     * @param flagRepository 缺口标记仓储
      * @return 智能体工厂
      */
     @Bean
     public AgentFactory agentFactory(AgentProperties props, Model agentChatModel,
-        KnowledgeRetriever retriever, LongTermStore longTermStore, ScopeResolver resolver) {
-        return new AgentFactory(props, agentChatModel, retriever, longTermStore, resolver);
+        KnowledgeRetriever retriever, LongTermStore longTermStore, ScopeResolver resolver,
+        KnowledgeFlagRepository flagRepository) {
+        return new AgentFactory(props, agentChatModel, retriever, longTermStore, resolver,
+                flagRepository);
     }
 
     /**
@@ -71,12 +76,15 @@ public class AgentConfiguration {
     /**
      * 提供知识问答智能体。
      *
-     * @param agent    ReAct 智能体
-     * @param resolver 作用域解析器
+     * @param agent      ReAct 智能体
+     * @param resolver   作用域解析器
+     * @param traceStore 运行轨迹仓储
+     * @param props      智能体配置，提供发起方标识
      * @return 知识问答智能体
      */
     @Bean
-    public KnowledgeAgent knowledgeAgent(ReActAgent knowledgeReActAgent, ScopeResolver resolver) {
-        return new KnowledgeAgent(knowledgeReActAgent, resolver);
+    public KnowledgeAgent knowledgeAgent(ReActAgent knowledgeReActAgent, ScopeResolver resolver,
+        AgentTraceRepository traceStore, AgentProperties props) {
+        return new KnowledgeAgent(knowledgeReActAgent, resolver, traceStore, props.getName());
     }
 }

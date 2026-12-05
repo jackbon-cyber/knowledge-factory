@@ -1,11 +1,16 @@
 package com.company.bj.agent.memorykb.agent;
 
+import com.company.bj.agent.memorykb.factory.trace.AgentTrace;
+import com.company.bj.agent.memorykb.factory.trace.AgentTraceCollector;
+import com.company.bj.agent.memorykb.factory.trace.AgentTraceRepository;
 import com.company.bj.agent.memorykb.memory.MemoryScope;
 import com.company.bj.agent.memorykb.memory.ScopeResolver;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.Msg;
+import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
@@ -44,16 +49,36 @@ public class KnowledgeAgent {
 
     private final ReActAgent agent;
     private final ScopeResolver resolver;
+    private final AgentTraceRepository traceStore;
+    private final String agentId;
 
     /**
      * 构造知识问答智能体。
+     *
+     * <p><b>保留此重载是为了向后兼容</b>：不记录轨迹时，
+     * 智能体行为与引入知识工厂之前完全一致。
      *
      * @param agent    装配好的 ReAct 智能体
      * @param resolver 作用域解析器
      */
     public KnowledgeAgent(ReActAgent agent, ScopeResolver resolver) {
+        this(agent, resolver, null, "business-agent");
+    }
+
+    /**
+     * 构造知识问答智能体。
+     *
+     * @param agent      装配好的 ReAct 智能体
+     * @param resolver   作用域解析器
+     * @param traceStore 运行轨迹仓储，为 {@code null} 时不记录轨迹
+     * @param agentId    发起方标识，写入轨迹
+     */
+    public KnowledgeAgent(ReActAgent agent, ScopeResolver resolver,
+                          AgentTraceRepository traceStore, String agentId) {
         this.agent = agent;
         this.resolver = resolver;
+        this.traceStore = traceStore;
+        this.agentId = agentId == null || agentId.isBlank() ? "business-agent" : agentId;
     }
 
     /**
@@ -81,18 +106,51 @@ public class KnowledgeAgent {
         // 组装期捕获作用域：此刻仍在调用线程上，ThreadLocal 可见。
         MemoryScope scope = resolver.current();
         String effectiveSessionId = sessionId == null || sessionId.isBlank()
-            ? DEFAULT_SESSION_ID : sessionId;
+                ? DEFAULT_SESSION_ID : sessionId;
 
         CitationCollector collector = new CitationCollector();
+        // 轨迹采集器同样在组装期创建 —— 它要被工具线程读到，
+        // 而 RuntimeContext.extras 是唯一可靠的跨线程通道（见 AgentContextKeys）。
+        AgentTraceCollector traceCollector = new AgentTraceCollector(UUID.randomUUID().toString());
         RuntimeContext context = RuntimeContext.builder()
             .sessionId(effectiveSessionId)
             .put(AgentContextKeys.MEMORY_SCOPE, scope)
             .put(AgentContextKeys.CITATION_COLLECTOR, collector)
+            .put(AgentContextKeys.TRACE_COLLECTOR, traceCollector)
             .build();
 
         return agent.call(question, context)
             .map(reply -> new ChatResult(answerOf(reply), collector.snapshot()))
+            .doOnNext(reply -> persistTrace(traceCollector, question, effectiveSessionId, reply))
             .doOnError(error -> log.warn("知识问答失败，会话 {}：{}", effectiveSessionId, error.getMessage()));
+    }
+
+    /**
+     * 把本次运行的轨迹落库。
+     *
+     * <p>轨迹承载「大家实际怎么用」这一层隐性知识 —— 只存输入输出的话，
+     * 策展就退化成瞎猜。
+     *
+     * <p>落库失败不影响问答结果 —— 轨迹是辅助信息，
+     * 它缺失不该让用户的答案拿不到。
+     *
+     * @param collector 轨迹采集器
+     * @param question  用户输入
+     * @param sessionId 会话标识
+     * @param result    问答结果
+     */
+    private void persistTrace(AgentTraceCollector collector, String question,
+                              String sessionId, ChatResult result) {
+        if (traceStore == null) {
+            return;
+        }
+        try {
+            AgentTrace trace = collector.snapshot(collector.currentTraceId(),
+                    agentId, sessionId, question, result.answer(), Instant.now());
+            traceStore.save(trace);
+        } catch (RuntimeException e) {
+            log.warn("运行轨迹落库失败，会话 {}：{}", sessionId, e.getMessage());
+        }
     }
 
     /**

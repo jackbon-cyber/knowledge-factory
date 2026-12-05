@@ -1,6 +1,21 @@
 server:
   port: 8088
 
+spring:
+  # 治理数据的数据源（见 design.md D2）。阶段一默认 H2 内存库跑通测试，
+  # 生产选型待定 —— 换库只需改这里的 url/driver/用户名密码，
+  # 治理层代码不感知具体数据库。
+  datasource:
+    url: ${KB_DATASOURCE_URL:jdbc:h2:mem:knowledge_factory;DB_CLOSE_DELAY=-1}
+    driver-class-name: ${KB_DATASOURCE_DRIVER:org.h2.Driver}
+    username: ${KB_DATASOURCE_USERNAME:sa}
+    password: ${KB_DATASOURCE_PASSWORD:}
+  sql:
+    init:
+      # 治理表的建表脚本在应用启动时执行
+      mode: always
+      schema-locations: classpath:db/schema.sql
+
 memorykb:
   chroma:
     base-url: ${CHROMA_BASE_URL:http://localhost:8765}

@@ -145,10 +145,38 @@
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
 
+        <!--
+          治理数据存储：知识工厂的 flags / traces / knowledge_items / curator_runs
+          四张表走关系库（见 design.md D2）。
+          这里用 JdbcTemplate 而非 JPA —— 治理查询（按状态查、按版本查、按标记反查）
+          都是精确查询，SQL 写死比 ORM 推导更直白，也让「先关系库后向量库」的写入
+          顺序（design.md D2）能被清楚表达。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+        <!-- H2：阶段一默认数据源，生产选型待定（见 ADR-001「负面 / 待办」） -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
         <!-- JSON 序列化 -->
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <!--
+          JSR-310 时间类型支持：治理数据大量使用 Instant（生效时间、上报时间、引用时间），
+          Jackson 默认不支持 java.time 类型，直接序列化会抛 InvalidDefinitionException。
+          Spring Boot 的自动配置 ObjectMapper 已带此模块，但仓储层不假设注入的 mapper 一定是它 ——
+          单元测试里用 new ObjectMapper() 是常态，故显式引入并在 GovernanceJson 中幂等注册。
+        -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.datatype</groupId>
+            <artifactId>jackson-datatype-jsr310</artifactId>
         </dependency>
 
         <!-- Excel 解析（POI 版本在 dependencyManagement 中统一锁定为 5.4.1） -->

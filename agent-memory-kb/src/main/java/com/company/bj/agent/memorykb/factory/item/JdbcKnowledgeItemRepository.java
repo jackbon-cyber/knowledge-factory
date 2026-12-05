@@ -1,0 +1,172 @@
+package com.company.bj.agent.memorykb.factory.item;
+
+import com.company.bj.agent.memorykb.factory.GovernanceJson;
+import com.company.bj.agent.memorykb.factory.provenance.SourceAuthority;
+import com.company.bj.agent.memorykb.factory.provenance.SourceRef;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import javax.sql.DataSource;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/**
+ * 基于 JdbcTemplate 的知识条目仓储实现。
+ *
+ * <p><b>不标 {@code @Repository}</b>：Bean 由 {@code KnowledgeFactoryConfiguration} 显式装配。
+ * 若同时标注，组件扫描会再建一个同类型 Bean，注入点就会出现歧义。
+ */
+public class JdbcKnowledgeItemRepository implements KnowledgeItemRepository {
+
+    /** 表名。 */
+    private static final String TABLE = "kb_knowledge_item";
+
+    /** 插入语句。 */
+    private static final String INSERT = "INSERT INTO " + TABLE
+            + " (id, document_id, type, title, version, effective_from, status, source_refs, updated_at)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+    /** 按标识查询。 */
+    private static final String SELECT_BY_ID = "SELECT * FROM " + TABLE + " WHERE id = ?";
+
+    /** 按文档标识查询最新版本。 */
+    private static final String SELECT_LATEST = "SELECT * FROM " + TABLE
+            + " WHERE document_id = ? ORDER BY version DESC LIMIT 1";
+
+    /** 按状态查询。 */
+    private static final String SELECT_BY_STATUS = "SELECT * FROM " + TABLE
+            + " WHERE status = ? ORDER BY effective_from DESC";
+
+    /** 查全部历史版本。 */
+    private static final String SELECT_VERSIONS = "SELECT * FROM " + TABLE
+            + " WHERE document_id = ? ORDER BY version ASC";
+
+    /** 溯源引用的 JSON 反序列化目标。 */
+    private static final TypeReference<List<SourceRef>> REF_LIST = new TypeReference<>() {
+    };
+
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper mapper;
+
+    /**
+     * 构造仓储。
+     *
+     * @param dataSource 数据源
+     * @param mapper     JSON 序列化器
+     */
+    public JdbcKnowledgeItemRepository(DataSource dataSource, ObjectMapper mapper) {
+        this.jdbc = new JdbcTemplate(dataSource);
+        this.mapper = GovernanceJson.withJavaTime(mapper);
+    }
+
+    @Override
+    public void save(KnowledgeItem item) {
+        jdbc.update(INSERT,
+                item.id(), item.documentId(), item.type().name(), item.title(), item.version(),
+                Timestamp.from(item.effectiveFrom()), item.status().name(),
+                writeSourceRefs(item.sourceRefs()), Timestamp.from(item.updatedAt()));
+    }
+
+    @Override
+    public Optional<KnowledgeItem> findById(String id) {
+        List<KnowledgeItem> found = jdbc.query(SELECT_BY_ID, this::mapRow, id);
+        return found.isEmpty() ? Optional.empty() : Optional.of(found.get(0));
+    }
+
+    @Override
+    public Optional<KnowledgeItem> findLatestByDocumentId(String documentId) {
+        List<KnowledgeItem> found = jdbc.query(SELECT_LATEST, this::mapRow, documentId);
+        return found.isEmpty() ? Optional.empty() : Optional.of(found.get(0));
+    }
+
+    @Override
+    public List<KnowledgeItem> findByStatus(ItemStatus status) {
+        return jdbc.query(SELECT_BY_STATUS, this::mapRow, status.name());
+    }
+
+    @Override
+    public List<KnowledgeItem> findAllVersions(String documentId) {
+        return jdbc.query(SELECT_VERSIONS, this::mapRow, documentId);
+    }
+
+    /**
+     * 把溯源引用序列化为 JSON。
+     *
+     * @param refs 溯源引用
+     * @return JSON 文本，无引用时返回 {@code null}
+     */
+    private String writeSourceRefs(List<SourceRef> refs) {
+        if (refs == null || refs.isEmpty()) {
+            return null;
+        }
+        try {
+            return mapper.writeValueAsString(refs);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("溯源引用序列化失败", e);
+        }
+    }
+
+    /**
+     * 反序列化溯源引用。
+     *
+     * @param json JSON 文本
+     * @return 溯源引用列表
+     */
+    private List<SourceRef> readSourceRefs(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<SourceRef> refs = mapper.readValue(json, REF_LIST);
+            return refs == null ? List.of() : refs;
+        } catch (JsonProcessingException e) {
+            return List.of();
+        }
+    }
+
+    /**
+     * 把结果集的一行映射为条目。
+     *
+     * @param rs 结果集
+     * @param rowNum 行号
+     * @return 条目
+     * @throws SQLException 读取失败时抛出
+     */
+    private KnowledgeItem mapRow(ResultSet rs, int rowNum) throws SQLException {
+        return new KnowledgeItem(
+                rs.getString("id"),
+                rs.getString("document_id"),
+                ItemType.parse(rs.getString("type")),
+                rs.getString("title"),
+                rs.getInt("version"),
+                rs.getTimestamp("effective_from").toInstant(),
+                ItemStatus.parse(rs.getString("status")),
+                readSourceRefs(rs.getString("source_refs")),
+                rs.getTimestamp("updated_at").toInstant());
+    }
+
+    /**
+     * 判断溯源引用中是否含有权威信源。
+     *
+     * <p>策展写入知识库的前提之一 —— 只有非权威信源时不应直接写入。
+     *
+     * @param refs 溯源引用
+     * @return 是否含权威信源
+     */
+    public static boolean hasAuthoritativeSource(List<SourceRef> refs) {
+        if (refs == null) {
+            return false;
+        }
+        for (SourceRef ref : refs) {
+            if (ref.authority() == SourceAuthority.AUTHORITATIVE) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
