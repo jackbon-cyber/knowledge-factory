@@ -1,5 +1,6 @@
 package com.company.bj.agent.memorykb.factory.curator;
 
+import com.company.bj.agent.memorykb.factory.approval.ApprovalService;
 import com.company.bj.agent.memorykb.factory.flag.FlagStatus;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlag;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
@@ -57,6 +58,33 @@ public class CuratorService {
     /** 知识正文写入端口，写入向量库。 */
     private final KnowledgeContentWriter contentWriter;
 
+    /** 知识写入器 —— 关系库治理元数据 + 向量库正文的写入执行者。 */
+    private final KnowledgeWriter writer;
+
+    /** 审核服务 —— 闸门开启时策展产出待审核方案而非直接写入。 */
+    private ApprovalService approvalService;
+
+    /** 审核闸门是否开启。 */
+    private boolean approvalGateEnabled;
+
+    /**
+     * 装配审核服务 —— 打破审核服务与策展服务之间的循环依赖。
+     *
+     * <p>装配期由 {@code KnowledgeFactoryConfiguration} 调用。
+     * 用 setter 而不是构造器，是因为审核服务反过来依赖策展服务产出的方案，
+     * 而策展服务要依赖审核服务走闸门 —— 构造器注入会形成循环。
+     *
+     * <p>未装配审核服务时视为<b>闸门关闭</b>：行为与阶段一一致，
+     * 不因为漏装配就静默地不做写入。
+     *
+     * @param approvalService 审核服务
+     * @param gateEnabled     审核闸门是否开启
+     */
+    public void attachApprovalService(ApprovalService approvalService, boolean gateEnabled) {
+        this.approvalService = approvalService;
+        this.approvalGateEnabled = gateEnabled;
+    }
+
     /**
      * 构造策展服务。
      *
@@ -76,6 +104,7 @@ public class CuratorService {
         this.runs = runs;
         this.provenance = provenance;
         this.contentWriter = contentWriter;
+        this.writer = new KnowledgeWriter(items, flags, provenance, contentWriter);
     }
 
     /**
@@ -88,7 +117,7 @@ public class CuratorService {
      */
     public CuratorRun curatePending(int limit) {
         String runId = UUID.randomUUID().toString();
-        CuratorRun run = CuratorRun.started(runId, Instant.now());
+        CuratorRun run = CuratorRun.started(runId, Instant.now(), approvalGateEnabled);
         runs.save(run);
 
         List<KnowledgeFlag> pending = flags.findByStatus(FlagStatus.PENDING);
@@ -124,6 +153,10 @@ public class CuratorService {
     /**
      * 策展一条标记。
      *
+     * <p><b>审核闸门开启时只产出待审核方案，不写知识库</b>：
+     * 写入知识库只发生在「批准」这个动作上（见阶段二 design.md D1）。
+     * 闸门关闭时走与阶段一完全等价的路径（见 design.md D6）。
+     *
      * @param flag 待处理的标记
      * @return 处理结果
      */
@@ -144,8 +177,16 @@ public class CuratorService {
             return CuratorOutcome.skipped(flag.id(), "方案缺少权威溯源");
         }
 
+        // 审核闸门开启 → 产出待审核方案，知识库不被修改。
+        // 闸门关闭 → 直接写入，路径与阶段一一致。
+        if (approvalGateEnabled) {
+            String submitted = approvalService.submit(flag.id(), plan.title(), plan.content(),
+                    source.get(), flag.traceId());
+            return CuratorOutcome.submitted(flag.id(), submitted);
+        }
+
         // 写入顺序：先关系库（拿到条目 id 与版本），后向量库（正文与向量）。
-        // 见 design.md D2 —— 两套存储的关联靠这个顺序建立。
+        // 见阶段一 design.md D2 —— 两套存储的关联靠这个顺序建立。
         KnowledgeItem item = writeKnowledgeItem(plan);
         writeVectorContent(plan, item);
 
@@ -312,6 +353,18 @@ public class CuratorService {
     }
 
     /**
+     * 判断当前是否有待处理的缺口标记。
+     *
+     * <p>调度器用它判断「这次触发值不值得」——
+     * 没有待处理标记时不产生空运行记录，否则「策展了多少」失去意义。
+     *
+     * @return 是否有待处理标记
+     */
+    public boolean hasPendingFlags() {
+        return !flags.findByStatus(FlagStatus.PENDING).isEmpty();
+    }
+
+    /**
      * 应用策展方案：按模型给出的标题与正文写入知识库。
      *
      * <p>这是策展轨的<b>写入入口</b> —— 只有策展智能体装配了这个能力，
@@ -333,6 +386,12 @@ public class CuratorService {
             // 信源非权威 —— 宁可不写，也不写入来路不明的结论
             log.info("信源 {} 非权威，标记 {} 保持待处理", sourceId, flagId);
             return "信源 " + sourceId + " 未登记为权威来源，标记保持待处理。";
+        }
+
+        // 审核闸门开启时，applyCuration 也只产出待审核方案 ——
+        // 写入只发生在「批准」这个动作上（design.md D1）。
+        if (approvalGateEnabled && approvalService != null) {
+            return approvalService.submit(flagId, title, content, sourceId, flag.traceId());
         }
 
         List<SourceRef> refs = List.of(

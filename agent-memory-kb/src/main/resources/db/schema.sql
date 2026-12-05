@@ -53,7 +53,9 @@ CREATE TABLE IF NOT EXISTS kb_curator_run (
     finished_at       TIMESTAMP,
     flags_processed   CLOB,
     knowledge_updated CLOB,
-    status            VARCHAR(16)
+    status            VARCHAR(16),
+    -- 审核闸门状态：闸门关闭时写入的知识未经人工审核，事后必须可追溯
+    approval_gate_enabled BOOLEAN
 );
 CREATE INDEX IF NOT EXISTS idx_kb_run_started ON kb_curator_run (started_at);
 

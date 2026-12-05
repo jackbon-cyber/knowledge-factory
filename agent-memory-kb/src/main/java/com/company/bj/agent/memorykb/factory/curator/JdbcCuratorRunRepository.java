@@ -26,12 +26,14 @@ public class JdbcCuratorRunRepository implements CuratorRunRepository {
 
     /** 插入语句。 */
     private static final String INSERT = "INSERT INTO " + TABLE
-            + " (id, started_at, finished_at, flags_processed, knowledge_updated, status)"
-            + " VALUES (?, ?, ?, ?, ?, ?)";
+            + " (id, started_at, finished_at, flags_processed, knowledge_updated, status,"
+            + " approval_gate_enabled)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?)";
 
     /** 更新语句 —— 同一次运行的开始与结束两次落库，用 upsert 语义。 */
     private static final String UPDATE = "UPDATE " + TABLE
-            + " SET finished_at = ?, flags_processed = ?, knowledge_updated = ?, status = ?"
+            + " SET finished_at = ?, flags_processed = ?, knowledge_updated = ?, status = ?,"
+            + " approval_gate_enabled = ?"
             + " WHERE id = ?";
 
     /** 按标识查询。 */
@@ -67,6 +69,7 @@ public class JdbcCuratorRunRepository implements CuratorRunRepository {
                 writeList(run.flagsProcessed()),
                 writeList(run.knowledgeUpdated()),
                 run.status() == null ? null : run.status().name(),
+                run.approvalGateEnabled() == null ? null : run.approvalGateEnabled(),
                 run.id());
         if (updated == 0) {
             jdbc.update(INSERT,
@@ -75,7 +78,8 @@ public class JdbcCuratorRunRepository implements CuratorRunRepository {
                     run.finishedAt() == null ? null : Timestamp.from(run.finishedAt()),
                     writeList(run.flagsProcessed()),
                     writeList(run.knowledgeUpdated()),
-                    run.status() == null ? null : run.status().name());
+                    run.status() == null ? null : run.status().name(),
+                    run.approvalGateEnabled() == null ? null : run.approvalGateEnabled());
         }
     }
 
@@ -136,12 +140,15 @@ public class JdbcCuratorRunRepository implements CuratorRunRepository {
     private CuratorRun mapRow(ResultSet rs, int rowNum) throws SQLException {
         Timestamp finished = rs.getTimestamp("finished_at");
         String status = rs.getString("status");
+        boolean gateEnabled = rs.getBoolean("approval_gate_enabled");
+        Boolean gateState = rs.wasNull() ? null : gateEnabled;
         return new CuratorRun(
                 rs.getString("id"),
                 rs.getTimestamp("started_at").toInstant(),
                 finished == null ? null : finished.toInstant(),
                 readList(rs.getString("flags_processed")),
                 readList(rs.getString("knowledge_updated")),
-                status == null ? null : CuratorRun.RunStatus.valueOf(status));
+                status == null ? null : CuratorRun.RunStatus.valueOf(status),
+                gateState);
     }
 }

@@ -38,4 +38,18 @@ public record CuratorOutcome(String flagId, CuratorRun.RunStatus status,
     public static CuratorOutcome skipped(String flagId, String reason) {
         return new CuratorOutcome(flagId, CuratorRun.RunStatus.PARTIAL, reason, List.of());
     }
+
+    /**
+     * 构造一个「已产出待审核方案」的处理结果。
+     *
+     * <p>状态为部分成功：策展确实做完了它该做的（产出方案），
+     * 但知识库<b>尚未被修改</b> —— 写入要等审核批准。
+     *
+     * @param flagId 标记标识
+     * @param reason 方案提交说明
+     * @return 处理结果
+     */
+    public static CuratorOutcome submitted(String flagId, String reason) {
+        return new CuratorOutcome(flagId, CuratorRun.RunStatus.PARTIAL, reason, List.of());
+    }
 }

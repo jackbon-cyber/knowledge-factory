@@ -1,6 +1,6 @@
 package com.company.bj.agent.memorykb.factory.approval;
 
-import com.company.bj.agent.memorykb.factory.curator.CuratorService;
+import com.company.bj.agent.memorykb.factory.curator.KnowledgeWriter;
 import com.company.bj.agent.memorykb.factory.flag.FlagStatus;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
 import java.time.Instant;
@@ -38,8 +38,8 @@ public class ApprovalService {
     /** 标记仓储 —— 批准后要把标记置为已解决。 */
     private final KnowledgeFlagRepository flags;
 
-    /** 策展服务 —— 实际的写入动作委托给它。 */
-    private final CuratorService curator;
+    /** 知识写入器 —— 实际的写入动作委托给它，保持「知识库唯一写入点」不变。 */
+    private final KnowledgeWriter writer;
 
     /** 审核闸门是否开启。 */
     private final boolean gateEnabled;
@@ -47,18 +47,18 @@ public class ApprovalService {
     /**
      * 构造审核服务。
      *
-     * @param proposals  方案仓储
-     * @param approvals  审核记录仓储
-     * @param flags      标记仓储
-     * @param curator    策展服务
+     * @param proposals   方案仓储
+     * @param approvals   审核记录仓储
+     * @param flags       标记仓储
+     * @param writer      知识写入器
      * @param gateEnabled 审核闸门是否开启
      */
     public ApprovalService(CurationProposalRepository proposals, CurationApprovalRepository approvals,
-            KnowledgeFlagRepository flags, CuratorService curator, boolean gateEnabled) {
+            KnowledgeFlagRepository flags, KnowledgeWriter writer, boolean gateEnabled) {
         this.proposals = proposals;
         this.approvals = approvals;
         this.flags = flags;
-        this.curator = curator;
+        this.writer = writer;
         this.gateEnabled = gateEnabled;
     }
 
@@ -257,16 +257,16 @@ public class ApprovalService {
             return "方案缺少权威信源引用，知识库未被修改。";
         }
         try {
-            String result = curator.applyCuration(proposal.flagId(), proposal.title(),
+            KnowledgeWriter.WriteResult result = writer.write(proposal.flagId(), proposal.title(),
                     proposal.content(), sourceId);
-            if (result.contains("已写入知识条目")) {
+            if (result.succeeded()) {
                 proposals.save(proposal.markWritten(Instant.now()));
                 flags.updateStatus(proposal.flagId(), FlagStatus.RESOLVED);
-                return result;
+                return result.message();
             }
-            // 策展侧拒绝了写入（如信源非权威）—— 方案保留待重试
-            proposals.save(proposal.markWriteFailed(result));
-            return result;
+            // 写入侧拒绝了写入（如信源非权威）—— 方案保留待重试
+            proposals.save(proposal.markWriteFailed(result.message()));
+            return result.message();
         } catch (RuntimeException e) {
             log.warn("方案 {} 写入知识库失败：{}", proposal.id(), e.getMessage());
             proposals.save(proposal.markWriteFailed("写入知识库时发生异常：" + e.getMessage()));

@@ -6,6 +6,7 @@ import com.company.bj.agent.memorykb.factory.curator.CuratorRunRepository;
 import com.company.bj.agent.memorykb.factory.curator.CuratorService;
 import com.company.bj.agent.memorykb.factory.curator.JdbcCuratorRunRepository;
 import com.company.bj.agent.memorykb.factory.curator.KnowledgeContentWriter;
+import com.company.bj.agent.memorykb.factory.curator.KnowledgeWriter;
 import com.company.bj.agent.memorykb.factory.flag.FlagStatus;
 import com.company.bj.agent.memorykb.factory.flag.IssueType;
 import com.company.bj.agent.memorykb.factory.flag.JdbcKnowledgeFlagRepository;
@@ -137,9 +138,8 @@ class ApprovalServiceTest {
      * @return 审核服务
      */
     private ApprovalService service(boolean gateEnabled) {
-        CuratorService curator = new CuratorService(flags, traces, items, runs, provenance,
-                contentWriter);
-        return new ApprovalService(proposals, approvals, flags, curator, gateEnabled);
+        KnowledgeWriter writer = new KnowledgeWriter(items, flags, provenance, contentWriter);
+        return new ApprovalService(proposals, approvals, flags, writer, gateEnabled);
     }
 
     /**
