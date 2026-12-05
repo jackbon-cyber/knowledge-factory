@@ -261,40 +261,4 @@ class KnowledgeFactoryLoopIT {
      * <p>刻意做成最简：端到端测试要验证的是<b>闭环行为</b>，
      * 而非向量库的 IO 与相似度算法。
      */
-    private static class FakeKnowledgeBase implements KnowledgeContentWriter {
-
-        /** 已写入的正文，按写入顺序排列。 */
-        private final Map<String, String> contents = new LinkedHashMap<>();
-
-        @Override
-        public void write(String documentId, String title, String content) {
-            // 幂等：同一文档重复写入不增加记录数
-            contents.put(documentId, title + "\n\n" + content);
-        }
-
-        /**
-         * 按关键词检索。
-         *
-         * @param query 查询文本
-         * @return 命中的正文列表
-         */
-        List<String> search(String query) {
-            List<String> hits = new ArrayList<>();
-            for (String content : contents.values()) {
-                if (content.contains("营收") || content.contains("口径")) {
-                    hits.add(content);
-                }
-            }
-            return hits;
-        }
-
-        /**
-         * 当前知识库里的记录数。
-         *
-         * @return 记录数
-         */
-        int size() {
-            return contents.size();
-        }
-    }
 }

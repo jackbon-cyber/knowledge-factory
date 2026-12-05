@@ -187,6 +187,46 @@ class WriteDisciplineTest {
     }
 
     /**
+     * 阶段二的审核端点与调度器都不装配为 Agent 工具 ——
+     * 审核是<b>人</b>的职责，不该是模型能触发的动作。
+     *
+     * <p>这是「业务智能体对知识库只读」纪律在阶段二的延续：
+     * 新增能力不能成为绕过纪律的后门。
+     */
+    @Test
+    @DisplayName("审核与调度能力不装配为 Agent 工具")
+    void approvalAndSchedulingAreNotAgentTools() {
+        // 业务智能体：仍然没有任何写库工具
+        AgentFactory factory = new AgentFactory(props, stubModel(), stubRetriever(),
+                stubLongTermStore(), new ScopeResolver(), flagRepository);
+        List<String> businessTools = toolNamesOf(factory.create());
+
+        assertThat(businessTools).noneMatch(this::isKnowledgeWriteTool);
+        assertThat(businessTools).noneMatch(name ->
+                name.toLowerCase().contains("approve")
+                        || name.toLowerCase().contains("reject")
+                        || name.toLowerCase().contains("approval"));
+    }
+
+    /**
+     * 审核服务不是 Agent 工具 —— 它只能通过 HTTP 端点被调用。
+     *
+     * <p>结构性断言：审核与调度相关类都不在 {@code AgentFactory} 的工具装配路径上。
+     */
+    @Test
+    @DisplayName("审核与调度类不在 Agent 工具装配路径上")
+    void approvalClassesAreNotOnToolAssemblyPath() {
+        // 业务智能体的工具工厂参数里不包含任何审核/调度组件
+        List<Class<?>> factoryParamTypes = List.of(
+                AgentFactory.class.getDeclaredConstructors()[0].getParameterTypes());
+
+        assertThat(factoryParamTypes).noneMatch(type ->
+                type.getSimpleName().contains("Approval")
+                        || type.getSimpleName().contains("Scheduler")
+                        || type.getSimpleName().contains("Lock"));
+    }
+
+    /**
      * 判断工具名是否是「写知识库」的工具。
      *
      * @param name 工具名
