@@ -56,3 +56,46 @@ CREATE TABLE IF NOT EXISTS kb_curator_run (
     status            VARCHAR(16)
 );
 CREATE INDEX IF NOT EXISTS idx_kb_run_started ON kb_curator_run (started_at);
+
+-- 知识工厂阶段二：策展审核与调度（见 design.md D4、D2）
+--
+-- 三张新表：修复方案（工作项）、审核记录（只追加事件）、互斥锁（共享仲裁点）。
+-- 刻意把方案与审核记录分表 —— 方案有状态会变，审核记录只追加不改。
+-- 互斥锁单独成表 —— 调度必然多实例部署，内存锁在实例间互不可见。
+
+-- 修复方案：策展产出的待审核工作项
+CREATE TABLE IF NOT EXISTS kb_curation_plan (
+    id             VARCHAR(36)  PRIMARY KEY,
+    flag_id        VARCHAR(36)  NOT NULL,
+    title          VARCHAR(256) NOT NULL,
+    content        TEXT         NOT NULL,
+    source_id      VARCHAR(128),
+    trace_id       VARCHAR(36),
+    status         VARCHAR(16)  NOT NULL,
+    submitted_at   TIMESTAMP    NOT NULL,
+    written_at     TIMESTAMP,
+    failure_reason VARCHAR(512)
+);
+-- 待审核队列按提交时间升序 —— 最早的方案先审
+CREATE INDEX IF NOT EXISTS idx_kb_plan_status ON kb_curation_plan (status, submitted_at);
+-- 同一标记同时最多一个待审核方案，防止审核队列被重复方案淹没
+CREATE INDEX IF NOT EXISTS idx_kb_plan_flag ON kb_curation_plan (flag_id, status);
+
+-- 审核记录：审核动作的只追加事件流，不覆盖不删除
+CREATE TABLE IF NOT EXISTS kb_curation_approval (
+    id          VARCHAR(36)  PRIMARY KEY,
+    plan_id     VARCHAR(36)  NOT NULL,
+    decision    VARCHAR(16)  NOT NULL,
+    reviewer    VARCHAR(128) NOT NULL,
+    decided_at  TIMESTAMP    NOT NULL,
+    reason      VARCHAR(512)
+);
+CREATE INDEX IF NOT EXISTS idx_kb_approval_plan ON kb_curation_approval (plan_id, decided_at);
+
+-- 策展互斥锁：全局单锁，锁行带过期时间以应对进程崩溃
+CREATE TABLE IF NOT EXISTS kb_curator_lock (
+    id          VARCHAR(36)  PRIMARY KEY,
+    holder      VARCHAR(128) NOT NULL,
+    acquired_at TIMESTAMP    NOT NULL,
+    expires_at  TIMESTAMP    NOT NULL
+);
