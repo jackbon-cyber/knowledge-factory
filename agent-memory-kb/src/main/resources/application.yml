@@ -42,3 +42,19 @@ memorykb:
     data-path: data/memory
     working-memory-file: working-memory.json
     episodic-memory-file: episodic-memory.json
+
+  # 策展调度与审核闸门（见 openspec/changes/add-knowledge-curator-scheduler/design.md）
+  curation:
+    scheduler:
+      # 默认关闭 —— 上线时不要突然开始自动写知识库
+      enabled: ${CURATION_SCHEDULER_ENABLED:false}
+      # 调度周期（秒）
+      interval-seconds: ${CURATION_SCHEDULER_INTERVAL_SECONDS:3600}
+    # 单次策展运行最多处理的标记数
+    batch-size: ${CURATION_BATCH_SIZE:10}
+    # 互斥锁租期（秒）—— 需大于单次策展的最长耗时
+    lock-lease-seconds: ${CURATION_LOCK_LEASE_SECONDS:600}
+    approval-gate:
+      # 默认开启 —— 写入知识库前必须有人签字
+      # 关闭时是「写但不审」，不是「不写」；关闭状态会在策展运行记录中留痕
+      enabled: ${CURATION_APPROVAL_GATE_ENABLED:true}

@@ -112,8 +112,7 @@ public class ApprovalService {
      * @param reason     审核理由
      * @return 审核结果说明
      */
-    public String approve(String proposalId, String reviewer, String reason) {
-        Optional<CurationProposal> found = proposals.findById(proposalId);
+    public String approve(String proposalId, String reviewer, String reason) {        Optional<CurationProposal> found = proposals.findById(proposalId);
         if (found.isEmpty()) {
             return "审核失败：方案不存在 " + proposalId + "。";
         }

@@ -108,10 +108,13 @@ public class CuratorScheduler {
     /**
      * 判断当前是否有待处理的缺口标记。
      *
+     * <p><b>只看标记，不看待审核方案</b>：待审核的方案说明策展已经跑过了，
+     * 知识在等<b>人</b>签字，不等策展。此时再跑一轮策展是空转 ——
+     * 而转出来的是同一个标记的重复方案，把审核队列淹没。
+     *
      * @return 是否有待处理标记
      */
     private boolean hasPendingWork() {
-        return !approvals.pendingQueue(1).isEmpty()
-                || !curator.hasPendingFlags();
+        return curator.hasPendingFlags();
     }
 }

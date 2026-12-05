@@ -3,7 +3,21 @@ package com.company.bj.agent.memorykb.factory;
 import com.company.bj.agent.memorykb.agent.CuratorAgentFactory;
 import com.company.bj.agent.memorykb.config.AgentProperties;
 import com.company.bj.agent.memorykb.factory.curator.CuratorRunRepository;
+import com.company.bj.agent.memorykb.factory.approval.ApprovalService;
+import com.company.bj.agent.memorykb.factory.approval.CurationApprovalRepository;
+import com.company.bj.agent.memorykb.factory.approval.CurationProposalRepository;
+import com.company.bj.agent.memorykb.factory.approval.JdbcCurationApprovalRepository;
+import com.company.bj.agent.memorykb.factory.approval.JdbcCurationProposalRepository;
 import com.company.bj.agent.memorykb.factory.curator.CuratorService;
+import com.company.bj.agent.memorykb.factory.curator.KnowledgeWriter;
+import com.company.bj.agent.memorykb.factory.schedule.CurationProperties;
+import com.company.bj.agent.memorykb.factory.schedule.CuratorLockRepository;
+import com.company.bj.agent.memorykb.factory.schedule.CuratorSchedulingTrigger;
+import com.company.bj.agent.memorykb.factory.schedule.CuratorScheduler;
+import com.company.bj.agent.memorykb.factory.schedule.JdbcCuratorLockRepository;
+import java.time.Duration;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import com.company.bj.agent.memorykb.factory.curator.IngestionContentWriter;
 import com.company.bj.agent.memorykb.factory.curator.JdbcCuratorRunRepository;
 import com.company.bj.agent.memorykb.factory.curator.KnowledgeContentWriter;
@@ -33,6 +47,9 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration
 public class KnowledgeFactoryConfiguration {
+
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(KnowledgeFactoryConfiguration.class);
 
     /**
      * 提供缺口标记仓储。
@@ -137,5 +154,164 @@ public class KnowledgeFactoryConfiguration {
     public CuratorAgentFactory curatorAgentFactory(AgentProperties props, Model agentChatModel,
                                                     CuratorService curator) {
         return new CuratorAgentFactory(props, agentChatModel, curator);
+    }
+
+    // ===== 阶段二：审核闸门与调度 =====
+
+    /**
+     * 提供策展配置。
+     *
+     * <p><b>默认值刻意保守</b>：调度默认关闭、闸门默认开启。
+     * 上线时不要突然开始自动写知识库。
+     *
+     * @return 策展配置
+     */
+    @Bean
+    public CurationProperties curationProperties(
+            @Value("${memorykb.curation.scheduler.enabled:false}") boolean schedulerEnabled,
+            @Value("${memorykb.curation.scheduler.interval-seconds:3600}") long intervalSeconds,
+            @Value("${memorykb.curation.batch-size:10}") int batchSize,
+            @Value("${memorykb.curation.lock-lease-seconds:600}") long lockLeaseSeconds,
+            @Value("${memorykb.curation.approval-gate.enabled:true}") boolean gateEnabled) {
+        return new CurationProperties(schedulerEnabled, Duration.ofSeconds(intervalSeconds),
+                batchSize, Duration.ofSeconds(lockLeaseSeconds), gateEnabled);
+    }
+
+    /**
+     * 提供修复方案仓储。
+     *
+     * @param dataSource 数据源
+     * @return 方案仓储
+     */
+    @Bean
+    public CurationProposalRepository curationProposalRepository(DataSource dataSource) {
+        return new JdbcCurationProposalRepository(dataSource);
+    }
+
+    /**
+     * 提供审核记录仓储。
+     *
+     * @param dataSource 数据源
+     * @return 审核记录仓储
+     */
+    @Bean
+    public CurationApprovalRepository curationApprovalRepository(DataSource dataSource) {
+        return new JdbcCurationApprovalRepository(dataSource);
+    }
+
+    /**
+     * 提供策展互斥锁仓储。
+     *
+     * @param dataSource 数据源
+     * @return 互斥锁仓储
+     */
+    @Bean
+    public CuratorLockRepository curatorLockRepository(DataSource dataSource) {
+        return new JdbcCuratorLockRepository(dataSource);
+    }
+
+    /**
+     * 提供知识写入器。
+     *
+     * <p>它是<b>知识库唯一写入点</b>的实现 —— 业务智能体物理上拿不到这个组件，
+     * 写入纪律不受影响。
+     *
+     * @param items        条目仓储
+     * @param flags        标记仓储
+     * @param provenance   信源服务
+     * @param contentWriter 知识正文写入端口
+     * @return 知识写入器
+     */
+    @Bean
+    public KnowledgeWriter knowledgeWriter(KnowledgeItemRepository items,
+            KnowledgeFlagRepository flags, ProvenanceService provenance,
+            KnowledgeContentWriter contentWriter) {
+        return new KnowledgeWriter(items, flags, provenance, contentWriter);
+    }
+
+    /**
+     * 提供审核服务。
+     *
+     * @param proposals  方案仓储
+     * @param approvals  审核记录仓储
+     * @param flags      标记仓储
+     * @param writer     知识写入器
+     * @param properties 策展配置
+     * @return 审核服务
+     */
+    @Bean
+    public ApprovalService approvalService(CurationProposalRepository proposals,
+            CurationApprovalRepository approvals, KnowledgeFlagRepository flags,
+            KnowledgeWriter writer, CurationProperties properties) {
+        return new ApprovalService(proposals, approvals, flags, writer,
+                properties.approvalGateEnabled());
+    }
+
+    /**
+     * 提供策展调度器。
+     *
+     * @param curator    策展服务
+     * @param approvals  审核服务
+     * @param locks      互斥锁仓储
+     * @param properties 策展配置
+     * @return 调度器
+     */
+    @Bean
+    public CuratorScheduler curatorScheduler(CuratorService curator, ApprovalService approvals,
+            CuratorLockRepository locks, CurationProperties properties) {
+        return new CuratorScheduler(curator, approvals, locks, properties);
+    }
+
+    /**
+     * 把审核服务装到策展服务上，打破两者的循环依赖。
+     *
+     * <p>用 {@link BeanPostProcessor} 而不是「再声明一个 CuratorService Bean」——
+     * 后者会让容器里出现两个同类型 Bean，注入点直接歧义。
+     *
+     * <p>回调只在策展服务 Bean 初始化后调用，此时审核服务已就绪，
+     * 依赖是单向的：策展服务 ← 审核服务 ← 写入器。
+     *
+     * @param approvals  审核服务
+     * @param properties 策展配置
+     * @return 后置处理器
+     */
+    @Bean
+    public BeanPostProcessor curatorApprovalWiring(ApprovalService approvals,
+            CurationProperties properties) {
+        return new BeanPostProcessor() {
+            @Override
+            public Object postProcessAfterInitialization(Object bean, String beanName) {
+                if (bean instanceof CuratorService curator) {
+                    curator.attachApprovalService(approvals, properties.approvalGateEnabled());
+                }
+                return bean;
+            }
+        };
+    }
+
+    /**
+     * 提供策展定时任务。
+     *
+     * <p><b>只在调度启用时才注册</b>：不启用时连触发器都不存在，
+     * 避免「配错了开关但定时任务还在跑」这种半启用状态。
+     *
+     * <p><b>线程池显式创建</b>，不用 {@code Executors} 工厂方法 ——
+     * 单线程、有界队列、固定命名，便于停机时干净回收。
+     *
+     * @param scheduler  调度器
+     * @param properties 策展配置
+     * @return 定时任务句柄
+     */
+    @Bean(destroyMethod = "shutdown")
+    public CuratorSchedulingTrigger curatorSchedulingTrigger(CuratorScheduler scheduler,
+            CurationProperties properties) {
+        CuratorSchedulingTrigger trigger = new CuratorSchedulingTrigger();
+        if (!properties.schedulerEnabled()) {
+            log.info("策展定时调度未启用，手动策展仍可用");
+            return trigger;
+        }
+        trigger.start(scheduler, properties.scheduleInterval());
+        log.info("策展定时调度已启用，周期 {} 秒", properties.scheduleInterval().toSeconds());
+        return trigger;
     }
 }
