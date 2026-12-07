@@ -1,12 +1,11 @@
-# Spec Delta
+# knowledge-curation-approval Specification
 
 ## Purpose
-
 策展产出修复方案后先进入待审核，人工确认后才写入知识库。
 闸门解决「自动化写入怎么保证不写入错误内容」—— 错误的知识一旦进入检索，
 传播速度远超修复速度，所以写入这一步必须有人签字。
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: 修复方案在写入前待审核
 

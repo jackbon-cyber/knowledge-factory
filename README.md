@@ -29,11 +29,13 @@
 | 知识工厂增强层（治理元数据、双轨装配、策展） | `agent-memory-kb/src/main/java/.../factory/` | 本仓库新增 |
 
 底座的既有能力（摄取、向量存储、语义检索、引用溯源、质量门禁、四层记忆）
-**一行未改**。增强层是纯增量的：新增四张治理表、新增一个上报工具、
+**一行未改**。增强层是纯增量的：新增治理表、新增一个上报工具、
 新增一套策展能力，现有知识库行为完全不变。
 
 > 底座代码以子目录形式随本仓库一起管理，方便单仓构建与版本对齐。
-> 若要独立演进，可将 `agent-memory-kb/` 抽为独立仓库并改用依赖引入。
+> **抽仓决策**：暂不抽。阶段三要改的正是增强层里的版本/生效时间语义，
+> 此时拆仓会让每次改动都跨仓库摩擦，而「多业务智能体独立接入」的收益要到阶段四才兑现。
+> 拆分方案与决策理由见 `docs/adr/001-knowledge-factory-boundary.md`。
 
 ## 核心纪律
 
@@ -42,83 +44,104 @@
 不靠提示词约束，不靠运行时角色检查，靠**工具装配隔离** ——
 业务智能体的工具集合里根本不装写库工具。
 
-| 实现方式 | 可靠？ | 为什么 |
-|---|---|---|
-| 提示词约束 | ❌ | 模型会忘，会漂移 |
-| 运行时 `if (isCurator())` | ❌ | 靠每个调用点记得判断，漏一个就破了 |
-| **工具装配隔离** | ✅ | 不装配 = 物理上不具备这个能力 |
-
-结构性验证入口：`WriteDisciplineTest`
-
-## 目录结构
+## 架构
 
 ```
-knowledge-factory/
-├── agent-memory-kb/                 # 知识底座 + 增强层（Spring Boot 3.3.5 + AgentScope 2.0.4）
-│   └── src/main/java/.../
-│       ├── factory/                 # 知识工厂增强层
-│       │   ├── flag/                # 缺口标记（业务轨）
-│       │   ├── trace/               # 运行轨迹采集
-│       │   ├── item/                # 知识条目治理元数据
-│       │   ├── curator/             # 策展（唯一写入点）
-│       │   └── provenance/          # 信源权威判定
-│       ├── knowledge/               # 既有：摄取、切片、嵌入、检索（零改动）
-│       ├── chroma/                  # 既有：向量库客户端（零改动）
-│       ├── memory/                  # 既有：四层记忆（零改动）
-│       └── agent/                   # 既有：智能体装配（增量改造）
-├── docs/
-│   ├── 架构说明.md                   # 双轨边界、三来源、七阶段、纪律实现位置
-│   ├── 踩坑清单.md                   # 实施中真实踩到的坑
-│   ├── GLOSSARY.md                  # 术语口径
-│   └── adr/001-knowledge-factory-boundary.md
-├── openspec/
-│   └── changes/add-knowledge-factory-dual-track/   # 阶段一规格（spec / design / tasks）
-└── docs/superpowers/plans/          # 实施计划
+业务轨（不阻断交付）              策展轨（唯一写入点）
+  检索知识库                          调度（互斥 + 空运行跳过）
+    ↓ 未命中                                ↓
+  ReportKnowledgeGapTool              CuratorService
+    ↓ 上报缺口                              ↓
+  kb_flag（待处理标记）                主题 → 权威信源精确匹配
+                                           ↓
+                                    ┌──────┴──────┐
+                                    │ 审核闸门      │
+                                    │（默认开启）  │
+                                    └──────┬──────┘
+                              批准 ↓              ↓ 驳回
+                          KnowledgeWriter    保留方案，可再提交
+                              ↓
+                    kb_knowledge_item → 向量库
 ```
 
-## 构建与验证
+**治理元数据落关系库，不进向量库 metadata** —— 版本的生效时间需要时间过滤与事务。
 
-```powershell
+**信源不可读时宁可不改** —— 「先改了再说」正是错误自我强化的起点。
+
+## 构建与测试
+
+```bash
+# 后端：单元 + 端到端
 cd agent-memory-kb
+mvn -B clean verify
 
-# 全量测试（333 个用例）
-mvn -B test
-
-# 阶段一核心闭环断言：同一个错误，第二轮不再犯
-mvn -B test -Dtest=KnowledgeFactoryLoopIT
-
-# 写入纪律的结构性验证
-mvn -B test -Dtest=WriteDisciplineTest
-
-# 策展的失败路径：没有权威信源就不改
-mvn -B test -Dtest=CuratorServiceTest
+# 前端控制台
+cd frontend
+npm ci
+npm run typecheck && npm run test
 ```
 
-规格校验：
+### 两级测试的分工
 
-```powershell
-openspec validate add-knowledge-factory-dual-track --strict
-```
+| 阶段 | 插件 | 范围 | 失败语义 |
+|---|---|---|---|
+| `test` | surefire | `*Test` | 单元测试失败 = 代码坏了 |
+| `verify` | failsafe | `*IT` | 端到端失败 = 集成契约被破坏 |
 
-## 运行
+> **为什么必须分开**：混在一个阶段会让「单元全绿但端到端已崩」看不出来。
 
-```powershell
-cd agent-memory-kb
-mvn spring-boot:run
-```
+### 需要外部服务的端到端用例
 
-默认端口 `8088`。需要的环境变量：
+带显式环境变量开关，**没有开关时明确跳过，而不是误报失败** ——
+报错指向「网络不可达 / 鉴权失败」这类与本工程代码无关的原因，
+会把真实缺陷淹没在噪音里。
 
-| 变量 | 说明 | 默认值 |
+| 开关 | 覆盖的用例 | 需要的服务 |
 |---|---|---|
-| `KB_DATASOURCE_URL` | 治理库数据源 | `jdbc:h2:mem:knowledge_factory` |
-| `CHROMA_BASE_URL` | 向量库地址 | `http://localhost:8765` |
-| `DASHSCOPE_API_KEY` | 嵌入与对话模型凭据 | 空 |
+| `E2E_IT=true` | `EndToEndIT` / `EndToEndRealIT` / `LatencyBreakdownIT` | ChromaDB + 嵌入服务 |
+| `CHROMA_IT=true` | `ChromaClientIT` / `SimpleKnowledgeWiringIT` / `QualityEvaluationIT` | ChromaDB |
+| `DASHSCOPE_API_KEY` | `AgentChatIT` / `EndToEndRealIT` | 真实对话模型 |
 
-## 当前阶段
+**核心验收断言不依赖任何外部服务** —— `CurationGateLoopIT` 与
+`KnowledgeFactoryLoopIT` 只用 H2，在 CI 上永远真实执行：
 
-**阶段一已交付**（双轨骨架 + 治理元数据 + 手动策展 + 闭环 E2E）。
+```
+定时触发 → 产出待审核方案 → 知识库未被修改（闸门拦住）
+          ↓
+    人工审核批准 → 写入知识库 + 标记置为已解决
+          ↓
+驳回路径：知识库未被修改 + 方案内容保留可再提交
+```
 
-后续阶段见 `docs/架构说明.md` 的「七阶段」。阶段一的**已知缺口**
-（缺跨条目归纳、两套存储一致性未校验、生产库选型待定）已显式记录在
-`docs/架构说明.md` 与 `docs/踩坑清单.md`，未做掩饰。
+## 配置
+
+全部敏感配置走环境变量，无明文密钥：
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `KB_DB_DIALECT` | `h2` | 治理表建表脚本方言：`h2` / `postgresql` / `mysql` |
+| `KB_DATASOURCE_URL` | H2 内存库 | 治理数据源 |
+| `DASHSCOPE_API_KEY` | 空 | 嵌入服务 / 对话模型凭据 |
+| `CHROMA_BASE_URL` | `http://localhost:8765` | 向量库地址 |
+| `CURATION_SCHEDULER_ENABLED` | `false` | 策展调度开关 —— 默认关闭，上线时不要突然开始自动写库 |
+| `CURATION_APPROVAL_GATE_ENABLED` | `true` | 审核闸门 —— 默认开启，写入前必须有人签字 |
+| `KB_ALLOW_SINGLE_SOURCE_FALLBACK` | `false` | 单信源退化路径 —— 迁移期保险丝，默认关闭 |
+
+> **关于单信源退化路径**：阶段三 D4 移除了「恰好只有一个权威信源就用它」的分支。
+> 留着它，主题匹配就永远得不到真正验证 ——
+> 因为它会让「配错了主题映射」看起来「好像能跑」。
+> 默认关闭 = 立刻暴露配置缺失；保留开关 = 迁移期不炸。
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [`docs/架构说明.md`](docs/架构说明.md) | 分层设计与各阶段演进 |
+| [`docs/踩坑清单.md`](docs/踩坑清单.md) | 实现过程中踩过的坑与决策理由 |
+| [`docs/adr/001-knowledge-factory-boundary.md`](docs/adr/001-knowledge-factory-boundary.md) | 仓库边界与抽仓决策 |
+| [`docs/GLOSSARY.md`](docs/GLOSSARY.md) | 术语表 |
+| [`openspec/`](openspec/) | 规格契约库（变更 → 实施 → 归档的完整轨迹） |
+
+## 许可
+
+见仓库根目录。

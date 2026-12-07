@@ -1,0 +1,83 @@
+name: 构建与测试
+
+# 触发条件：
+#   push / PR → 跑完整检查
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# 同一分支的新 push 取消上一个未完成的运行 —— 同一 PR 上连续推送时省 CI 时间
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MAVEN_OPTS: "-Xmx2g -Dfile.encoding=UTF-8"
+
+jobs:
+  build:
+    name: 构建与单元测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: 缓存 Maven 依赖
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: ${{ runner.os }}-m2-
+
+      # 门禁 1：编译 + 打包（不含测试）
+      # 独立于测试单独跑 —— 编译失败的信息最明确，
+      # 与测试失败混在一起会让人先去找测试的问题。
+      - name: 编译
+        run: mvn -B clean package -DskipTests
+
+      # 门禁 2：单元测试（surefire）
+      # 只跑 *Test，不含端到端 —— 端到端由门禁 3 负责。
+      # 两者的失败语义不同：单元失败 = 代码坏了；端到端失败 = 集成契约被破坏。
+      # 混在一个阶段会让「单元全绿但端到端已崩」看不出来。
+      - name: 单元测试
+        run: mvn -B test
+
+      # 门禁 3：端到端测试（failsafe）
+      # 跑 *IT：阶段二的「定时触发 → 闸门拦截 → 审核通过才写入」核心闭环，
+      # 以及「知识库从真实使用中长出正确内容」的完整回路。
+      #
+      # 依赖外部服务的用例（真实嵌入服务 / ChromaDB / 对话模型）带显式开关，
+      # 没有开关时会被<b>明确跳过</b>而不是误报失败 ——
+      # 报错指向「网络不可达 / 鉴权失败」这类与本工程代码无关的原因，
+      # 会把真实缺陷淹没在噪音里。
+      - name: 端到端测试
+        run: mvn -B verify
+
+      # 门禁 4：前端控制台
+      # 知识工厂的控制台是 Vue 3 + Vite，与后端独立构建。
+      - name: 前端类型检查与测试
+        working-directory: agent-memory-kb/frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm run test
+
+      - name: 上传构建报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: '**/target/surefire-reports/**'
+          retention-days: 7
+          if-no-files-found: ignore

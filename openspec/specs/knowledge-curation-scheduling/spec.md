@@ -1,12 +1,11 @@
-# Spec Delta
+# knowledge-curation-scheduling Specification
 
 ## Purpose
-
 让策展按周期自动运行，并用关系库行锁保证同一时刻只有一个策展在跑。
 调度解决「谁来按那个按钮」，互斥解决「多个实例同时按会怎样」。
 两者缺一，自动化就会从「知识库自己长大」变成「知识库被并发写坏」。
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: 策展按周期自动运行
 
