@@ -51,6 +51,15 @@ import org.springframework.jdbc.datasource.SimpleDriverDataSource;
  */
 class CurationGateLoopIT {
 
+    /**
+     * 标记的主题 —— 策展按它精确匹配权威信源。
+     *
+     * <p>它必须与 {@link #saveFlag} 写入的 {@code description} <b>完全一致</b>：
+     * 策展把标记描述当作主题去查信源映射，两边对不上就会「找不到信源」，
+     * 标记保持待处理 —— 这在阶段三是<b>正确行为</b>，但会让用例断言失败。
+     */
+    private static final String FLAG_TOPIC = "缺一条营收口径";
+
     /** 数据源。 */
     private DataSource dataSource;
 
@@ -102,7 +111,7 @@ class CurationGateLoopIT {
                 title VARCHAR(256) NOT NULL, content TEXT NOT NULL,
                 source_id VARCHAR(128), trace_id VARCHAR(36), status VARCHAR(16) NOT NULL,
                 submitted_at TIMESTAMP NOT NULL, written_at TIMESTAMP,
-                failure_reason VARCHAR(512))""");
+                failure_reason VARCHAR(512), related_flag_ids TEXT)""");
         jdbc.execute("""
             CREATE TABLE kb_curation_approval (
                 id VARCHAR(36) PRIMARY KEY, plan_id VARCHAR(36) NOT NULL,
@@ -158,7 +167,7 @@ class CurationGateLoopIT {
     @Test
     @DisplayName("定时触发产出待审核方案批准后才写入知识库")
     void scheduledTriggerProducesProposalApprovedBeforeWrite() {
-        provenance.register("finance-policy-2026", SourceAuthority.AUTHORITATIVE);
+        registerAuthoritativeSource("finance-policy-2026");
         saveFlag("f1", "营收口径按到账口径统计");
 
         // ---- 定时触发 ----
@@ -183,7 +192,8 @@ class CurationGateLoopIT {
         String approveResult = approvals.approve(proposal.id(), "审核员甲", "依据充分");
 
         assertThat(approveResult).contains("已批准");
-        List<KnowledgeItem> written = items.findByStatus(ItemStatus.DRAFT);
+        // 批准 = 确认可用 —— 条目此刻从草稿转为生效（阶段三 design.md D11）
+        List<KnowledgeItem> written = items.findByStatus(ItemStatus.ACTIVE);
         assertThat(written).hasSize(1);
         assertThat(written.get(0).version()).isEqualTo(1);
         assertThat(written.get(0).sourceRefs()).hasSize(1);
@@ -198,7 +208,7 @@ class CurationGateLoopIT {
     @Test
     @DisplayName("驳回后知识库未被修改且方案可再提交")
     void rejectedProposalDoesNotWriteAndCanResubmit() {
-        provenance.register("finance-policy-2026", SourceAuthority.AUTHORITATIVE);
+        registerAuthoritativeSource("finance-policy-2026");
         saveFlag("f1", "营收口径按到账口径统计");
         scheduler("instance-a", true).trigger();
         String proposalId = approvals.pendingQueue(10).get(0).id();
@@ -231,7 +241,7 @@ class CurationGateLoopIT {
     @Test
     @DisplayName("两个实例同时触发只有一个进入执行")
     void concurrentTriggersOnlyOneExecutes() {
-        provenance.register("finance-policy-2026", SourceAuthority.AUTHORITATIVE);
+        registerAuthoritativeSource("finance-policy-2026");
         saveFlag("f1", "营收口径按到账口径统计");
 
         // 实例 A 先拿到锁并持有
@@ -260,7 +270,7 @@ class CurationGateLoopIT {
         assertThat(runs.findAll()).isEmpty();
 
         // 第二轮：有标记 —— 自动产出待审核方案
-        provenance.register("finance-policy-2026", SourceAuthority.AUTHORITATIVE);
+        registerAuthoritativeSource("finance-policy-2026");
         saveFlag("f1", "营收口径按到账口径统计");
         scheduler.trigger();
 
@@ -274,7 +284,7 @@ class CurationGateLoopIT {
     @Test
     @DisplayName("闸门关闭时自动写入且运行记录留痕")
     void gateDisabledWritesDirectlyAndRecordsGateState() {
-        provenance.register("finance-policy-2026", SourceAuthority.AUTHORITATIVE);
+        registerAuthoritativeSource("finance-policy-2026");
         saveFlag("f1", "营收口径按到账口径统计");
         // 换成闸门关闭的装配
         KnowledgeWriter writer = new KnowledgeWriter(items, flags, provenance, knowledgeBase);
@@ -291,7 +301,9 @@ class CurationGateLoopIT {
         scheduler.trigger();
 
         // 闸门关闭 —— 直接写入
-        assertThat(items.findByStatus(ItemStatus.DRAFT)).hasSize(1);
+        // 闸门关闭时没有「批准」动作，条目同样须生效 ——
+        // 否则「写但不审」会退化成「写完但业务轨看不见」。
+        assertThat(items.findByStatus(ItemStatus.ACTIVE)).hasSize(1);
         assertThat(flags.findByStatus(FlagStatus.RESOLVED)).hasSize(1);
         // 运行记录留痕：可看出闸门处于关闭状态
         List<CuratorRun> runRecords = runs.findAll();
@@ -321,6 +333,26 @@ class CurationGateLoopIT {
      */
     private void saveFlag(String id, String content) {
         flags.save(KnowledgeFlag.pending(id, "business-agent", null, IssueType.MISSING,
-                "缺一条营收口径", content, Instant.now()));
+                FLAG_TOPIC, content, Instant.now()));
+    }
+
+    /**
+     * 登记权威信源，并<b>把它绑定到标记的主题上</b>。
+     *
+     * <p><b>为什么必须绑主题</b>：
+     * 阶段三 D4 移除了「恰好只有一个权威信源就用它」的退化路径 ——
+     * 那条分支会让「主题映射配错了」看起来「好像能跑」，
+     * 主题匹配就永远得不到真正验证。
+     * 现在策展<b>按标记的描述（即主题）精确匹配</b>信源，
+     * 找不到就保持待处理。
+     *
+     * <p>因此本用例必须走 {@code registerForTopic}：
+     * 只登记信源等级而不绑定主题，策展会正确地「什么都不做」——
+     * 这正是阶段三想要的行为（配置缺失要立刻暴露，而不是静默兜底）。
+     *
+     * @param sourceId 信源标识
+     */
+    private void registerAuthoritativeSource(String sourceId) {
+        provenance.registerForTopic(FLAG_TOPIC, sourceId, SourceAuthority.AUTHORITATIVE);
     }
 }

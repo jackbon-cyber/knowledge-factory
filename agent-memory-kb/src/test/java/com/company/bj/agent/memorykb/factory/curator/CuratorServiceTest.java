@@ -149,8 +149,10 @@ class CuratorServiceTest {
         assertThat(result).contains("已写入知识条目");
         assertThat(flags.findById("f1").orElseThrow().status()).isEqualTo(FlagStatus.RESOLVED);
 
-        List<KnowledgeItem> written = items.findByStatus(ItemStatus.DRAFT);
+        // 闸门关闭时条目直接生效 —— 没有「批准」动作，但条目不该永远停在草稿。
+        List<KnowledgeItem> written = items.findByStatus(ItemStatus.ACTIVE);
         assertThat(written).hasSize(1);
+        assertThat(items.findByStatus(ItemStatus.DRAFT)).isEmpty();
         KnowledgeItem item = written.get(0);
         assertThat(item.title()).isEqualTo("营收口径");
         assertThat(item.version()).isEqualTo(1);
@@ -177,11 +179,15 @@ class CuratorServiceTest {
 
     /**
      * 一次策展运行只处理一条标记 —— 阶段一的单条处理约定。
+     *
+     * <p><b>阶段三的破坏性变更</b>：策展不再走「恰好只有一个权威信源就用它」
+     * 的退化路径（见 design.md D4），必须按主题精确匹配信源。
+     * 本用例的三个标记主题各不相同，因此每个主题都要单独登记信源。
      */
     @Test
     @DisplayName("一次策展运行只处理一条标记")
     void singleRunProcessesOneFlag() {
-        provenance.register("policy-2026", SourceAuthority.AUTHORITATIVE);
+        provenance.registerForTopic("话题一", "policy-2026", SourceAuthority.AUTHORITATIVE);
         flags.save(pendingFlag("f1", "话题一"));
         flags.save(pendingFlag("f2", "话题二"));
         flags.save(pendingFlag("f3", "话题三"));

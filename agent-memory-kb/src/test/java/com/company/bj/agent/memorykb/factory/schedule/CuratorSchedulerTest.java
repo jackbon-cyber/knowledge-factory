@@ -90,7 +90,7 @@ class CuratorSchedulerTest {
                 title VARCHAR(256) NOT NULL, content TEXT NOT NULL,
                 source_id VARCHAR(128), trace_id VARCHAR(36), status VARCHAR(16) NOT NULL,
                 submitted_at TIMESTAMP NOT NULL, written_at TIMESTAMP,
-                failure_reason VARCHAR(512))""");
+                failure_reason VARCHAR(512), related_flag_ids TEXT)""");
         jdbc.execute("""
             CREATE TABLE kb_curation_approval (
                 id VARCHAR(36) PRIMARY KEY, plan_id VARCHAR(36) NOT NULL,

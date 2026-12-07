@@ -61,6 +61,18 @@ class KnowledgeFactoryLoopIT {
     /** 权威信源给出的正确口径。 */
     private static final String AUTHORITATIVE_CONTENT = "营收按到账口径统计，剔除退款与内部往来。";
 
+    /**
+     * 标记的主题 —— 策展按它精确匹配权威信源。
+     *
+     * <p>阶段三 D4 移除了「恰好只有一个权威信源就用它」的退化路径，
+     * 现在策展<b>按标记描述精确匹配</b>信源。主题对不上就找不到信源，
+     * 标记保持待处理 —— 这在阶段三是<b>正确行为</b>，但会让断言失败。
+     */
+    private static final String FLAG_TOPIC = "知识库里没有营收口径的权威定义";
+
+    /** 权威信源标识。 */
+    private static final String SOURCE_ID = "finance-policy-2026";
+
     /** 标记仓储。 */
     private KnowledgeFlagRepository flags;
 
@@ -139,7 +151,7 @@ class KnowledgeFactoryLoopIT {
         assertThat(firstAnswer).contains("需核实");
 
         // ---- 手动策展：依据权威信源写入正确口径 ----
-        provenance.register("finance-policy-2026", SourceAuthority.AUTHORITATIVE);
+        registerAuthoritativeSource();
         CuratorService curator = new CuratorService(flags, traces, items, runs, provenance,
                 knowledgeBase);
 
@@ -168,16 +180,16 @@ class KnowledgeFactoryLoopIT {
     @Test
     @DisplayName("策展写入的条目携带版本生效时间与溯源")
     void writtenItemCarriesGovernanceMetadata() {
-        provenance.register("finance-policy-2026", SourceAuthority.AUTHORITATIVE);
+        registerAuthoritativeSource();
         KnowledgeFlag flag = KnowledgeFlag.pending("f1", "business-agent", null,
-                IssueType.MISSING, "缺一条营收口径", null, Instant.now());
+                IssueType.MISSING, FLAG_TOPIC, null, Instant.now());
         flags.save(flag);
 
         CuratorService curator = new CuratorService(flags, traces, items, runs, provenance,
                 knowledgeBase);
         curator.applyCuration("f1", "营收口径", AUTHORITATIVE_CONTENT, "finance-policy-2026");
 
-        KnowledgeItem item = items.findByStatus(ItemStatus.DRAFT).get(0);
+        KnowledgeItem item = items.findByStatus(ItemStatus.ACTIVE).get(0);
         assertThat(item.version()).isEqualTo(1);
         assertThat(item.effectiveFrom()).isNotNull();
         assertThat(item.sourceRefs()).hasSize(1);
@@ -208,7 +220,7 @@ class KnowledgeFactoryLoopIT {
     @DisplayName("策展运行被记录下来可追溯知识库变化")
     void curatorRunProvidesAuditability() {
         runBusinessTurn();
-        provenance.register("finance-policy-2026", SourceAuthority.AUTHORITATIVE);
+        registerAuthoritativeSource();
         CuratorService curator = new CuratorService(flags, traces, items, runs, provenance,
                 knowledgeBase);
 
@@ -241,7 +253,7 @@ class KnowledgeFactoryLoopIT {
         if (hits.isEmpty()) {
             // 检索未命中 → 上报缺口。上报不阻断交付。
             String reportResult = reportTool.reportGap(
-                    "知识库里没有营收口径的权威定义", "缺失", null, null);
+                    FLAG_TOPIC, "缺失", null, null);
             collector.recordStep("report_knowledge_gap", "description=缺营收口径", reportResult);
             answer.append("根据现有资料无法确认该口径，")
                   .append("该部分需核实。")
@@ -253,6 +265,23 @@ class KnowledgeFactoryLoopIT {
         traces.save(collector.snapshot(collector.currentTraceId(), "business-agent",
                 "s1", QUESTION, answer.toString(), Instant.now()));
         return answer.toString();
+    }
+
+    /**
+     * 登记权威信源，并<b>把它绑定到标记的主题上</b>。
+     *
+     * <p><b>为什么必须绑主题</b>：
+     * 阶段三 D4 移除了「恰好只有一个权威信源就用它」的退化路径 ——
+     * 那条分支会让「主题映射配错了」看起来「好像能跑」，
+     * 主题匹配就永远得不到真正验证。
+     * 现在策展按标记描述（即主题）精确匹配信源，找不到就保持待处理。
+     *
+     * <p>因此本用例必须走 {@code registerForTopic}：
+     * 只登记信源等级而不绑定主题，策展会正确地「什么都不做」——
+     * 这正是阶段三想要的行为（配置缺失要立刻暴露，而不是静默兜底）。
+     */
+    private void registerAuthoritativeSource() {
+        provenance.registerForTopic(FLAG_TOPIC, SOURCE_ID, SourceAuthority.AUTHORITATIVE);
     }
 
     /**

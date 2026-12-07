@@ -156,10 +156,24 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-jdbc</artifactId>
         </dependency>
-        <!-- H2：阶段一默认数据源，生产选型待定（见 ADR-001「负面 / 待办」） -->
+        <!-- H2：默认数据源与测试库（KB_DB_DIALECT=h2） -->
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <!-- PostgreSQL 驱动：治理存储可选方言（KB_DB_DIALECT=postgresql）。
+             runtime 作用域保证不进编译期 classpath；版本由 spring-boot-dependencies 管理。 -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <!-- MySQL 8 驱动：治理存储可选方言（KB_DB_DIALECT=mysql）。
+             runtime 作用域保证不进编译期 classpath；版本由 spring-boot-dependencies 管理。 -->
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
             <scope>runtime</scope>
         </dependency>
 
@@ -219,6 +233,48 @@
                     <reuseForks>true</reuseForks>
                     <argLine>-Djdk.net.URLClassPath.disableClassPathURLCheck=true</argLine>
                 </configuration>
+            </plugin>
+            <!--
+              failsafe：把 *IT 端到端用例纳入 verify 阶段。
+
+              【为什么此前 9 个 *IT 从未执行过】
+              surefire 的默认 includes 是 *Test / Test* / *Tests / *TestCase ——
+              <b>不含 *IT</b>。而本工程此前<b>没有配置 failsafe</b>，
+              于是这 9 个类（含阶段二的核心验收断言 CurationGateLoopIT）
+              <b>既不被 surefire 跑，也没有任何插件会跑它们</b> ——
+              它们是「写完了但从未执行」的死代码。
+
+              后果比「少跑了几个测试」严重：核心验收断言里的
+              「定时触发 → 闸门拦截 → 审核通过才写入」这条闭环，
+              实际从未被验证过；因此阶段三改了信源匹配语义（D4）
+              之后断言失效，也<b>一直没人发现</b> ——
+              因为它压根没跑。
+
+              【单元与端到端的分工】
+              surefire（test 阶段）：纯单元，毫秒级，无外部依赖。
+              failsafe（verify 阶段）：端到端，需要 H2 / 容器 / 可选外部服务。
+
+              【为什么不用 surefire 直接收编 *IT】
+              两者的失败语义不同：单元测试失败 = 代码坏了；
+              端到端失败 = 集成契约被破坏。
+              混在一个阶段会让「412 个单元全绿但端到端已崩」看不出来。
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <forkCount>1</forkCount>
+                    <reuseForks>true</reuseForks>
+                    <argLine>-Djdk.net.URLClassPath.disableClassPathURLCheck=true</argLine>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

@@ -2,6 +2,7 @@ package com.company.bj.agent.memorykb.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.company.bj.agent.memorykb.factory.version.VersionGovernanceProperties;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
@@ -56,6 +57,17 @@ class ConfigurationDefaultsTest {
         assertThat(yaml).contains("model: deepseek-v4.1-flash-1017");
         assertThat(yaml).contains("name: knowledge-agent");
         assertThat(yaml).contains("max-iters: 8");
+    }
+
+    @Test
+    void 阶段三版本治理开关默认全部关闭() {
+        // 三个开关都是「打开后行为会变」的那种，默认生效会让部署变得不可预期
+        VersionGovernanceProperties properties = VersionGovernanceProperties.defaults();
+        assertThat(properties.allowSingleSourceFallback()).isFalse();
+        assertThat(properties.crossItemSynthesis()).isFalse();
+        assertThat(properties.flagAgingDays()).isZero();
+        assertThat(properties.flagAgingEnabled()).isFalse();
+        assertThat(properties.flagAgingWindow()).isEqualTo(java.time.Duration.ZERO);
     }
 
     @Test

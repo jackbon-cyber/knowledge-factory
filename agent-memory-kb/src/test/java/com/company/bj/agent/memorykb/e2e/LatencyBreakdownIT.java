@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 /**
  * 延迟构成诊断（<b>不是验收</b>）。
@@ -24,7 +25,17 @@ import org.junit.jupiter.api.Test;
  * 它的产出是<b>决策依据</b>，不是验收结论 ——
  * 验收结论由 {@code QualityEvaluationIT} 与
  * {@code EndToEndRealIT.质量门禁通过()} 给出。
+ *
+ * <p><b>为什么需要环境变量开关</b>：
+ * 本用例同时依赖<b>真实嵌入服务</b>（需要 API Key）与<b>真实向量库</b>，
+ * 两者都不在 CI 的默认供给里。
+ * 没有开关时它会在 CI 上「跑起来然后失败」——
+ * 报错会指向「网络不可达 / 鉴权失败」这类与本工程代码无关的原因，
+ * 把真实缺陷淹没在噪音里。
+ * 开关让 CI <b>明确跳过</b>（而不是误报失败），
+ * 本地要跑时设 {@code E2E_IT=true} 与 {@code DASHSCOPE_API_KEY} 即可。
  */
+@EnabledIfEnvironmentVariable(named = "E2E_IT", matches = "true")
 class LatencyBreakdownIT {
 
     @Test

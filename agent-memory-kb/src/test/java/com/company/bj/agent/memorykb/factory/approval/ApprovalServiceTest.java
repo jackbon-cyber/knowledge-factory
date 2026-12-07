@@ -89,7 +89,7 @@ class ApprovalServiceTest {
                 title VARCHAR(256) NOT NULL, content TEXT NOT NULL,
                 source_id VARCHAR(128), trace_id VARCHAR(36), status VARCHAR(16) NOT NULL,
                 submitted_at TIMESTAMP NOT NULL, written_at TIMESTAMP,
-                failure_reason VARCHAR(512))""");
+                failure_reason VARCHAR(512), related_flag_ids TEXT)""");
         jdbc.execute("""
             CREATE TABLE kb_curation_approval (
                 id VARCHAR(36) PRIMARY KEY, plan_id VARCHAR(36) NOT NULL,
@@ -188,8 +188,11 @@ class ApprovalServiceTest {
         String result = service.approve(proposalId, "审核员甲", "依据充分");
 
         assertThat(result).contains("已批准");
-        List<KnowledgeItem> written = items.findByStatus(ItemStatus.DRAFT);
+        // 批准 = 确认可用 —— 条目在这一刻从草稿转为生效（阶段三 design.md D11），
+        // 从此才参与业务轨的检索。
+        List<KnowledgeItem> written = items.findByStatus(ItemStatus.ACTIVE);
         assertThat(written).hasSize(1);
+        assertThat(items.findByStatus(ItemStatus.DRAFT)).isEmpty();
         KnowledgeItem item = written.get(0);
         assertThat(item.version()).isEqualTo(1);
         assertThat(item.effectiveFrom()).isNotNull();
@@ -299,7 +302,9 @@ class ApprovalServiceTest {
                 "policy-2026", null);
 
         assertThat(result).contains("审核闸门处于关闭状态");
-        assertThat(items.findByStatus(ItemStatus.DRAFT)).hasSize(1);
+        // 闸门关闭时没有「批准」动作，条目同样须生效 ——
+        // 否则「写但不审」会退化成「写完但业务轨看不见」。
+        assertThat(items.findByStatus(ItemStatus.ACTIVE)).hasSize(1);
         assertThat(flags.findById("f1").orElseThrow().status()).isEqualTo(FlagStatus.RESOLVED);
     }
 
@@ -348,7 +353,7 @@ class ApprovalServiceTest {
         String result = service.approve(proposalId, "审核员乙", "再批一次");
 
         assertThat(result).contains("不在待审核状态");
-        assertThat(items.findByStatus(ItemStatus.DRAFT)).hasSize(1);
+        assertThat(items.findByStatus(ItemStatus.ACTIVE)).hasSize(1);
     }
 
     /**
