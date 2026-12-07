@@ -1,6 +1,7 @@
 package com.company.bj.agent.memorykb.factory.approval;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -20,6 +21,7 @@ import java.util.Objects;
  * @param submittedAt   提交时间
  * @param writtenAt     写入知识库的时间，未写入时为空
  * @param failureReason 写入失败的原因，未失败时为空
+ * @param relatedFlagIds 参与本次归纳的全部标记标识，单条处理时只含自身
  */
 public record CurationProposal(
     String id,
@@ -31,7 +33,8 @@ public record CurationProposal(
     PlanStatus status,
     Instant submittedAt,
     Instant writtenAt,
-    String failureReason) {
+    String failureReason,
+    List<String> relatedFlagIds) {
 
     /**
      * 规范化并校验字段。
@@ -55,6 +58,10 @@ public record CurationProposal(
         if (content.isBlank()) {
             throw new IllegalArgumentException("方案正文不能为空");
         }
+        // 相关标记标识至少含自身 —— 方案永远要能追溯到它要解决的那个缺口
+        relatedFlagIds = relatedFlagIds == null || relatedFlagIds.isEmpty()
+                ? List.of(flagId)
+                : List.copyOf(relatedFlagIds);
     }
 
     /**
@@ -71,8 +78,27 @@ public record CurationProposal(
      */
     public static CurationProposal pendingReview(String id, String flagId, String title,
             String content, String sourceId, String traceId, Instant submittedAt) {
+        return pendingReview(id, flagId, title, content, sourceId, traceId, submittedAt, List.of());
+    }
+
+    /**
+     * 构造一条待审核的方案 —— 显式指定参与归纳的全部标记标识。
+     *
+     * @param id              方案标识
+     * @param flagId          关联的标记标识
+     * @param title           方案标题
+     * @param content         方案正文
+     * @param sourceId        引用的信源标识，可为空
+     * @param traceId         引用的轨迹标识，可为空
+     * @param submittedAt     提交时间
+     * @param relatedFlagIds  参与归纳的全部标记标识
+     * @return 待审核方案
+     */
+    public static CurationProposal pendingReview(String id, String flagId, String title,
+            String content, String sourceId, String traceId, Instant submittedAt,
+            List<String> relatedFlagIds) {
         return new CurationProposal(id, flagId, title, content, sourceId, traceId,
-                PlanStatus.PENDING_REVIEW, submittedAt, null, null);
+                PlanStatus.PENDING_REVIEW, submittedAt, null, null, relatedFlagIds);
     }
 
     /**
@@ -82,7 +108,7 @@ public record CurationProposal(
      */
     public CurationProposal approve() {
         return new CurationProposal(id, flagId, title, content, sourceId, traceId,
-                PlanStatus.APPROVED, submittedAt, writtenAt, failureReason);
+                PlanStatus.APPROVED, submittedAt, writtenAt, failureReason, relatedFlagIds);
     }
 
     /**
@@ -92,7 +118,7 @@ public record CurationProposal(
      */
     public CurationProposal reject() {
         return new CurationProposal(id, flagId, title, content, sourceId, traceId,
-                PlanStatus.REJECTED, submittedAt, writtenAt, failureReason);
+                PlanStatus.REJECTED, submittedAt, writtenAt, failureReason, relatedFlagIds);
     }
 
     /**
@@ -103,7 +129,7 @@ public record CurationProposal(
      */
     public CurationProposal markWritten(Instant writtenAt) {
         return new CurationProposal(id, flagId, title, content, sourceId, traceId,
-                PlanStatus.WRITTEN, submittedAt, writtenAt, null);
+                PlanStatus.WRITTEN, submittedAt, writtenAt, null, relatedFlagIds);
     }
 
     /**
@@ -114,7 +140,7 @@ public record CurationProposal(
      */
     public CurationProposal markWriteFailed(String reason) {
         return new CurationProposal(id, flagId, title, content, sourceId, traceId,
-                PlanStatus.WRITE_FAILED, submittedAt, writtenAt, reason);
+                PlanStatus.WRITE_FAILED, submittedAt, writtenAt, reason, relatedFlagIds);
     }
 
     /**
@@ -124,6 +150,6 @@ public record CurationProposal(
      */
     public CurationProposal resubmit() {
         return new CurationProposal(id, flagId, title, content, sourceId, traceId,
-                PlanStatus.PENDING_REVIEW, submittedAt, writtenAt, failureReason);
+                PlanStatus.PENDING_REVIEW, submittedAt, writtenAt, failureReason, relatedFlagIds);
     }
 }

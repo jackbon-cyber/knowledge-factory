@@ -12,9 +12,13 @@ spring:
     password: ${KB_DATASOURCE_PASSWORD:}
   sql:
     init:
-      # 治理表的建表脚本在应用启动时执行
+      # 治理表的建表脚本在应用启动时执行。
+      # 建表脚本按数据库方言分发 —— 见 design.md D6。
+      # KB_DB_DIALECT 取值：h2（默认）/ postgresql / mysql
+      # 取值非法时 Spring 的占位符解析会失败并导致启动中断 ——
+      # 这是刻意的：宁可启动失败，也不要「用错了数据库但碰巧能跑」。
       mode: always
-      schema-locations: classpath:db/schema.sql
+      schema-locations: classpath:db/schema-${KB_DB_DIALECT:h2}.sql
 
 memorykb:
   chroma:
@@ -58,3 +62,22 @@ memorykb:
       # 默认开启 —— 写入知识库前必须有人签字
       # 关闭时是「写但不审」，不是「不写」；关闭状态会在策展运行记录中留痕
       enabled: ${CURATION_APPROVAL_GATE_ENABLED:true}
+
+  # 阶段三：知识版本治理（见 openspec/changes/add-knowledge-version-governance/design.md）
+  version-governance:
+    # 单信源退化路径开关 —— 默认关闭（见 design.md D4）。
+    # 关闭时策展按主题精确匹配权威信源，主题未登记信源则保持待处理。
+    # 迁移期内可临时开启为 true，等「有标记但无信源」的标记数降为 0 后再关闭。
+    allow-single-source-fallback: ${KB_ALLOW_SINGLE_SOURCE_FALLBACK:false}
+    # 老化标记清理阈值（天）—— 创建时间早于「今天减该天数」的标记被置为已失效。
+    # 设为 0 表示不启用老化清理。
+    flag-aging-days: ${KB_FLAG_AGING_DAYS:0}
+    # 跨条目归纳开关 —— 默认关闭。归纳会把多条标记合并为一条知识，
+    # 是策展轨相对业务轨的核心增量，但也带来「不相关主题被误合并」的风险，
+    # 建议先在测试环境开启观察。
+    cross-item-synthesis: ${KB_CROSS_ITEM_SYNTHESIS:false}
+    # 业务轨治理过滤开关 —— 默认关闭。
+    # 打开后业务轨检索只返回「已确认生效且当前在效」的知识条目，
+    # 草稿与归档条目不再进入回答。
+    # 上线前必须先跑存量数据迁移（把已审核通过的条目置为生效），否则检索会全部落空。
+    governed-retrieval-enabled: ${KB_GOVERNED_RETRIEVAL_ENABLED:false}

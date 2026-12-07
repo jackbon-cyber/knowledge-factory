@@ -166,4 +166,35 @@ public class ProvenanceService {
         conflicts.put(topic, resolved);
         return Optional.of(resolved);
     }
+
+    /**
+     * 取某主题已裁决冲突的结论，作为一条可写入条目溯源的引用。
+     *
+     * <p><b>裁决结论要能进溯源</b> —— 否则「这条知识为什么是这个口径」就查不到。
+     * 冲突记录本身保留，但结论要能被后续产出复用。
+     *
+     * @param topic 主题
+     * @return 裁决结论的溯源引用，未裁决或无冲突时为空
+     */
+    public Optional<SourceRef> resolveConflictRef(String topic) {
+        SourceConflict existing = conflicts.get(topic);
+        if (existing == null || !existing.resolved() || existing.resolution() == null) {
+            return Optional.empty();
+        }
+        return Optional.of(SourceRef.of(existing.topic(),
+                "冲突裁决结论：" + existing.resolution(),
+                SourceAuthority.AUTHORITATIVE, existing.recordedAt()));
+    }
+
+    /**
+     * 列出全部已登记主题的信源映射。
+     *
+     * <p><b>部署检查用</b> —— 主题到信源的映射配全了没有，
+     * 看一眼这个映射的规模与内容就知道。
+     *
+     * @return 主题到信源标识的映射
+     */
+    public Map<String, String> topicSourceRegistrations() {
+        return Map.copyOf(topicSources);
+    }
 }

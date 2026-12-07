@@ -42,6 +42,9 @@ public class JdbcKnowledgeFlagRepository implements KnowledgeFlagRepository {
     /** 更新状态。 */
     private static final String UPDATE_STATUS = "UPDATE " + TABLE + " SET status = ? WHERE id = ?";
 
+    /** 按创建时间查询早于阈值的标记，按上报时间升序。 */    private static final String SELECT_CREATED_BEFORE = "SELECT * FROM " + TABLE
+            + " WHERE created_at < ? ORDER BY created_at ASC, id ASC";
+
     private final JdbcTemplate jdbc;
 
     /**
@@ -70,6 +73,11 @@ public class JdbcKnowledgeFlagRepository implements KnowledgeFlagRepository {
     @Override
     public List<KnowledgeFlag> findByStatus(FlagStatus status) {
         return jdbc.query(SELECT_BY_STATUS, this::mapRow, status.name());
+    }
+
+    @Override
+    public List<KnowledgeFlag> findCreatedBefore(java.time.Instant threshold) {
+        return jdbc.query(SELECT_CREATED_BEFORE, this::mapRow, Timestamp.from(threshold));
     }
 
     @Override

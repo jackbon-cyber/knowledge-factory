@@ -2,7 +2,9 @@ package com.company.bj.agent.memorykb.factory.approval;
 
 import com.company.bj.agent.memorykb.factory.curator.KnowledgeWriter;
 import com.company.bj.agent.memorykb.factory.flag.FlagStatus;
+import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlag;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
+import com.company.bj.agent.memorykb.factory.item.KnowledgeItem;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -78,22 +80,45 @@ public class ApprovalService {
      */
     public String submit(String flagId, String title, String content,
             String sourceId, String traceId) {
-        if (flagId == null || flagId.isBlank()) {
+        return submitWithRelatedFlags(List.of(flagId), title, content, sourceId, traceId);
+    }
+
+    /**
+     * 提交一条待审核的修复方案 —— 显式指定参与归纳的全部标记标识。
+     *
+     * <p><b>跨条目归纳专用</b>：方案携带参与归纳的各条标记标识，
+     * 让审核者能看到「这条知识覆盖了哪几个缺口」——
+     * 归纳产出比单条产出覆盖面更大，审核时必须能看到全貌，
+     * 否则审核者只能对一个标记签字，实际放行的是合并后的知识。
+     *
+     * @param flagIds  参与归纳的标记标识
+     * @param title    方案标题
+     * @param content  方案正文
+     * @param sourceId 引用的权威信源标识，可为空
+     * @param traceId  引用的运行轨迹标识，可为空
+     * @return 提交结果说明
+     */
+    public String submitWithRelatedFlags(List<String> flagIds, String title, String content,
+            String sourceId, String traceId) {
+        if (flagIds == null || flagIds.isEmpty()) {
             return "提交被拒绝：关联标记标识不能为空。";
         }
+        // 方案的关联标记以第一条为准 —— 方案在表里只有一列 flag_id，
+        // 其余参与标记记在 related_flag_ids 里。
+        String primaryFlagId = flagIds.get(0);
         if (title == null || title.isBlank() || content == null || content.isBlank()) {
             return "提交被拒绝：方案标题与正文不能为空。";
         }
-        if (flags.findById(flagId).isEmpty()) {
-            return "提交被拒绝：标记不存在 " + flagId + "。";
+        if (flags.findById(primaryFlagId).isEmpty()) {
+            return "提交被拒绝：标记不存在 " + primaryFlagId + "。";
         }
-        if (hasOpenProposal(flagId)) {
-            return "标记 " + flagId + " 已有待审核的方案，本次不重复排队。";
+        if (hasOpenProposal(primaryFlagId)) {
+            return "标记 " + primaryFlagId + " 已有待审核的方案，本次不重复排队。";
         }
 
         CurationProposal proposal = CurationProposal.pendingReview(
-                UUID.randomUUID().toString(), flagId, title, content, sourceId, traceId,
-                Instant.now());
+                UUID.randomUUID().toString(), primaryFlagId, title, content, sourceId, traceId,
+                Instant.now(), flagIds);
         proposals.save(proposal);
 
         if (!gateEnabled) {
@@ -256,11 +281,24 @@ public class ApprovalService {
             return "方案缺少权威信源引用，知识库未被修改。";
         }
         try {
-            KnowledgeWriter.WriteResult result = writer.write(proposal.flagId(), proposal.title(),
-                    proposal.content(), sourceId);
+            KnowledgeWriter.WriteResult result = writer.writeWithRelatedFlags(
+                    proposal.relatedFlagIds(), proposal.title(),
+                    proposal.content(), sourceId, null, resolveTopic(proposal));
             if (result.succeeded()) {
                 proposals.save(proposal.markWritten(Instant.now()));
-                flags.updateStatus(proposal.flagId(), FlagStatus.RESOLVED);
+                // 批准 = 确认可用 —— 条目在这一刻从草稿转为生效，
+                // 才开始参与业务轨的检索（见阶段三 design.md D11）。
+                //
+                // 闸门关闭时同样激活：那条路径没有「批准」动作，
+                // 若不激活，条目会永远停在草稿态而对业务轨不可见 ——
+                // 闸门关掉的本意是「写但不审」，不是「写完但谁也看不见」。
+                KnowledgeItem written = result.written().orElseThrow();
+                writer.activate(written.id());
+                // 参与归纳的全部标记都要置为已解决 ——
+                // 只置第一条会让其余标记永远停留在待处理队列里。
+                for (String flagId : proposal.relatedFlagIds()) {
+                    flags.updateStatus(flagId, FlagStatus.RESOLVED);
+                }
                 return result.message();
             }
             // 写入侧拒绝了写入（如信源非权威）—— 方案保留待重试
@@ -271,5 +309,28 @@ public class ApprovalService {
             proposals.save(proposal.markWriteFailed("写入知识库时发生异常：" + e.getMessage()));
             return "写入知识库失败：" + e.getMessage() + "。方案已保留，可重试。";
         }
+    }
+
+    /**
+     * 解析方案对应的知识主题。
+     *
+     * <p><b>主题取首条参与标记的描述</b> —— 那是策展分组时用的键，
+     * 也是「这条知识讲什么」的原始指称。用标题代替是不行的：
+     * 标题会随模型的措辞变化，而主题必须稳定，否则同一主题的两次策展
+     * 会落到两条不同文档上，版本链断掉。
+     *
+     * <p>标记查不到时回退到标题 —— 宁可让标识退化，也不能让写入失败。
+     *
+     * @param proposal 方案
+     * @return 知识主题
+     */
+    private String resolveTopic(CurationProposal proposal) {
+        for (String flagId : proposal.relatedFlagIds()) {
+            Optional<KnowledgeFlag> found = flags.findById(flagId);
+            if (found.isPresent()) {
+                return found.get().description();
+            }
+        }
+        return proposal.title();
     }
 }

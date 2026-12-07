@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -186,15 +187,24 @@ public class KnowledgeConfiguration {
     /**
      * 提供带元数据过滤的检索端口实现。
      *
+     * <p><b>可见性通过 {@link ObjectProvider} 延迟获取</b> ——
+     * 底座层（{@code knowledge} 包）不能直接依赖增强层（{@code factory} 包），
+     * 否则依赖方向就反了（见 ADR-001 D1）。用 {@code ObjectProvider}
+     * 既保持依赖单向，又能在增强层装配后拿到治理可见性。
+     *
+     * <p><b>没装配治理能力时全部放行</b>：底座单独运行时行为与从前一致。
+     *
      * @param chroma     Chroma 客户端
      * @param embeddings 嵌入服务，用于把查询文本转换为查询向量
      * @param props      Chroma 配置，提供知识库集合名
+     * @param visibility 知识可见性提供者，可为空
      * @return 检索端口实现
      */
     @Bean
     public KnowledgeRetriever knowledgeRetriever(ChromaClient chroma, EmbeddingService embeddings,
-        ChromaProperties props) {
-        return new ChromaKnowledgeRetriever(chroma, embeddings, props);
+        ChromaProperties props, ObjectProvider<KnowledgeVisibility> visibility) {
+        return new ChromaKnowledgeRetriever(chroma, embeddings, props,
+                visibility.getIfAvailable(() -> new KnowledgeVisibility.Permissive()));
     }
 
     /**

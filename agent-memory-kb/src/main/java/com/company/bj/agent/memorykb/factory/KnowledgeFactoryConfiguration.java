@@ -8,14 +8,19 @@ import com.company.bj.agent.memorykb.factory.approval.CurationApprovalRepository
 import com.company.bj.agent.memorykb.factory.approval.CurationProposalRepository;
 import com.company.bj.agent.memorykb.factory.approval.JdbcCurationApprovalRepository;
 import com.company.bj.agent.memorykb.factory.approval.JdbcCurationProposalRepository;
+import com.company.bj.agent.memorykb.factory.consistency.ConsistencyAuditor;
 import com.company.bj.agent.memorykb.factory.curator.CuratorService;
+import com.company.bj.agent.memorykb.factory.curator.CurationSynthesisService;
 import com.company.bj.agent.memorykb.factory.curator.KnowledgeWriter;
+import com.company.bj.agent.memorykb.factory.flag.FlagAgingService;
+import com.company.bj.agent.memorykb.factory.provenance.ProvenanceQueryService;
 import com.company.bj.agent.memorykb.factory.schedule.CurationProperties;
 import com.company.bj.agent.memorykb.factory.schedule.CuratorLockRepository;
 import com.company.bj.agent.memorykb.factory.schedule.CuratorSchedulingTrigger;
 import com.company.bj.agent.memorykb.factory.schedule.CuratorScheduler;
 import com.company.bj.agent.memorykb.factory.schedule.JdbcCuratorLockRepository;
 import java.time.Duration;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import com.company.bj.agent.memorykb.factory.curator.IngestionContentWriter;
@@ -23,12 +28,15 @@ import com.company.bj.agent.memorykb.factory.curator.JdbcCuratorRunRepository;
 import com.company.bj.agent.memorykb.factory.curator.KnowledgeContentWriter;
 import com.company.bj.agent.memorykb.factory.flag.JdbcKnowledgeFlagRepository;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
+import com.company.bj.agent.memorykb.factory.item.GovernedKnowledgeVisibility;
 import com.company.bj.agent.memorykb.factory.item.JdbcKnowledgeItemRepository;
 import com.company.bj.agent.memorykb.factory.item.KnowledgeItemRepository;
 import com.company.bj.agent.memorykb.factory.provenance.ProvenanceService;
+import com.company.bj.agent.memorykb.factory.version.VersionGovernanceProperties;
 import com.company.bj.agent.memorykb.factory.trace.AgentTraceRepository;
 import com.company.bj.agent.memorykb.factory.trace.JdbcAgentTraceRepository;
 import com.company.bj.agent.memorykb.knowledge.IngestionService;
+import com.company.bj.agent.memorykb.knowledge.KnowledgeVisibility;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.model.Model;
 import javax.sql.DataSource;
@@ -172,9 +180,11 @@ public class KnowledgeFactoryConfiguration {
             @Value("${memorykb.curation.scheduler.interval-seconds:3600}") long intervalSeconds,
             @Value("${memorykb.curation.batch-size:10}") int batchSize,
             @Value("${memorykb.curation.lock-lease-seconds:600}") long lockLeaseSeconds,
-            @Value("${memorykb.curation.approval-gate.enabled:true}") boolean gateEnabled) {
+            @Value("${memorykb.curation.approval-gate.enabled:true}") boolean gateEnabled,
+            @Value("${memorykb.curation.cross-item-synthesis:false}") boolean crossItemSynthesisEnabled) {
         return new CurationProperties(schedulerEnabled, Duration.ofSeconds(intervalSeconds),
-                batchSize, Duration.ofSeconds(lockLeaseSeconds), gateEnabled);
+                batchSize, Duration.ofSeconds(lockLeaseSeconds), gateEnabled,
+                crossItemSynthesisEnabled);
     }
 
     /**
@@ -184,8 +194,9 @@ public class KnowledgeFactoryConfiguration {
      * @return 方案仓储
      */
     @Bean
-    public CurationProposalRepository curationProposalRepository(DataSource dataSource) {
-        return new JdbcCurationProposalRepository(dataSource);
+    public CurationProposalRepository curationProposalRepository(DataSource dataSource,
+            ObjectMapper mapper) {
+        return new JdbcCurationProposalRepository(dataSource, mapper);
     }
 
     /**
@@ -313,5 +324,134 @@ public class KnowledgeFactoryConfiguration {
         trigger.start(scheduler, properties.scheduleInterval());
         log.info("策展定时调度已启用，周期 {} 秒", properties.scheduleInterval().toSeconds());
         return trigger;
+    }
+
+    // ===== 阶段三：版本治理、一致性巡检、跨条目归纳 =====
+
+    /**
+     * 提供阶段三的版本治理配置。
+     *
+     * <p><b>默认值全部关闭</b> —— 单信源退化路径、跨条目归纳、老化清理
+     * 三个开关都是「打开后行为会变」的那种，不该在部署时默认生效。
+     *
+     * @param allowSingleSourceFallback 是否允许单信源退化路径
+     * @param flagAgingDays              老化标记清理阈值（天）
+     * @param crossItemSynthesis         是否启用跨条目归纳
+     * @return 版本治理配置
+     */
+    @Bean
+    public VersionGovernanceProperties versionGovernanceProperties(
+            @Value("${memorykb.version-governance.allow-single-source-fallback:false}")
+            boolean allowSingleSourceFallback,
+            @Value("${memorykb.version-governance.flag-aging-days:0}") int flagAgingDays,
+            @Value("${memorykb.version-governance.cross-item-synthesis:false}")
+            boolean crossItemSynthesis) {
+        return new VersionGovernanceProperties(allowSingleSourceFallback, flagAgingDays,
+                crossItemSynthesis);
+    }
+
+    /**
+     * 提供治理可见性 —— 依据关系库的治理元数据决定业务轨能看到哪些知识。
+     *
+     * <p><b>开关默认关闭</b>：存量数据全部停在草稿态
+     * （阶段三此前的实现从不把条目推到生效），
+     * 过滤一开，业务轨检索会全部落空 —— 那不是「更安全」，是「不可用」。
+     * 上线顺序必须是：先跑数据迁移把已确认的存量条目置为生效，
+     * 再打开本开关。
+     *
+     * @param items   条目仓储
+     * @param enabled 是否启用治理过滤
+     * @return 治理可见性
+     */
+    @Bean
+    public KnowledgeVisibility governedKnowledgeVisibility(KnowledgeItemRepository items,
+            @Value("${memorykb.version-governance.governed-retrieval-enabled:false}") boolean enabled) {
+        if (!enabled) {
+            log.info("业务轨治理过滤未启用，检索结果不做生效状态过滤");
+        }
+        return new GovernedKnowledgeVisibility(items, enabled);
+    }
+
+    /**
+     * 提供跨条目归纳服务。
+     *
+     * <p>它是<b>策展轨相对业务轨的核心增量</b> —— 把多条同主题标记
+     * 汇聚成一条知识。冲突时只记录不裁决，裁决交由阶段二的审核闸门。
+     *
+     * @param provenance 信源服务
+     * @return 归纳服务
+     */
+    @Bean
+    public CurationSynthesisService curationSynthesisService(ProvenanceService provenance) {
+        return new CurationSynthesisService(provenance);
+    }
+
+    /**
+     * 提供溯源查询服务。
+     *
+     * @param items 条目仓储
+     * @return 溯源查询服务
+     */
+    @Bean
+    public ProvenanceQueryService provenanceQueryService(KnowledgeItemRepository items) {
+        return new ProvenanceQueryService(items);
+    }
+
+    /**
+     * 提供老化标记清理服务。
+     *
+     * @param flags      标记仓储
+     * @param properties 版本治理配置
+     * @return 老化清理服务
+     */
+    @Bean
+    public FlagAgingService flagAgingService(KnowledgeFlagRepository flags,
+            VersionGovernanceProperties properties) {
+        return new FlagAgingService(flags, properties.flagAgingWindow());
+    }
+
+    /**
+     * 提供一致性巡检服务。
+     *
+     * <p>向量库客户端为 {@code null} 时巡检会显式报告「无法检查」，
+     * 而不会误报「无脱节」。
+     *
+     * @param items    条目仓储
+     * @param chroma   向量库客户端，可为 {@code null}
+     * @param chromaProperties 向量库配置
+     * @return 巡检服务
+     */
+    @Bean
+    public ConsistencyAuditor consistencyAuditor(KnowledgeItemRepository items,
+            ObjectProvider<com.company.bj.agent.memorykb.chroma.ChromaClient> chroma,
+            com.company.bj.agent.memorykb.config.ChromaProperties chromaProperties) {
+        return new ConsistencyAuditor(items, chroma.getIfAvailable(),
+                chromaProperties.getKnowledgeCollection());
+    }
+
+    /**
+     * 把阶段三的开关装到策展服务上。
+     *
+     * <p>与审核闸门的装配方式一致 —— 用 {@link BeanPostProcessor} 而非
+     * 重建 Bean，避免容器里出现两个同类型 Bean。
+     *
+     * @param properties 版本治理配置
+     * @return 后置处理器
+     */
+    @Bean
+    public BeanPostProcessor curatorVersionGovernanceWiring(
+            VersionGovernanceProperties properties,
+            CurationSynthesisService synthesisService) {
+        return new BeanPostProcessor() {
+            @Override
+            public Object postProcessAfterInitialization(Object bean, String beanName) {
+                if (bean instanceof CuratorService curator) {
+                    curator.attachVersionGovernance(properties.allowSingleSourceFallback());
+                    curator.attachSynthesisService(synthesisService,
+                            properties.crossItemSynthesis());
+                }
+                return bean;
+            }
+        };
     }
 }

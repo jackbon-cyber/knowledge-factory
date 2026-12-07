@@ -3,6 +3,7 @@ package com.company.bj.agent.memorykb.factory.item;
 import com.company.bj.agent.memorykb.factory.provenance.SourceRef;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 一条知识条目的治理元数据。
@@ -77,14 +78,20 @@ public record KnowledgeItem(
     /**
      * 返回更新后的条目 —— 版本递增、生效时间刷新、溯源替换。
      *
+     * <p><b>新版本是一条新记录，标识不同</b>：版本治理要求「一个文档的多个版本」
+     * 能被<b>同时</b>查回（{@code findAllVersions} 按 {@code documentId} 聚全部版本行），
+     * 若新版本沿用旧标识，后写入的那行会覆盖前一行 —— 历史版本当场消失。
+     * 因此本方法生成新的条目标识，{@code documentId} 保持不变。
+     *
      * @param newSourceRefs 新的溯源引用
      * @param newEffectiveFrom 新的生效时间
      * @param now 更新时间
      * @return 更新后的条目
      */
     public KnowledgeItem revised(List<SourceRef> newSourceRefs, Instant newEffectiveFrom, Instant now) {
-        return new KnowledgeItem(id, documentId, type, title, version + 1, newEffectiveFrom,
-                status, newSourceRefs == null ? List.of() : List.copyOf(newSourceRefs), now);
+        return new KnowledgeItem(UUID.randomUUID().toString(), documentId, type, title,
+                version + 1, newEffectiveFrom, status,
+                newSourceRefs == null ? List.of() : List.copyOf(newSourceRefs), now);
     }
 
     /**
@@ -97,5 +104,46 @@ public record KnowledgeItem(
     public KnowledgeItem withStatus(ItemStatus newStatus, Instant now) {
         return new KnowledgeItem(id, documentId, type, title, version, effectiveFrom,
                 newStatus, sourceRefs, now);
+    }
+
+    /**
+     * 转为生效 —— 草稿经人工确认后的状态。
+     *
+     * <p><b>「确认」落在审核闸门上</b>：策展产出待审核方案，
+     * 人批准那一刻就是「确认可用」的时刻（见阶段三 design.md D11）。
+     * 因此本方法<b>不</b>自己判断是否该生效，只负责状态迁移本身 ——
+     * 判断权在闸门，迁移权在这里，两者不混。
+     *
+     * <p>已生效或已归档的条目再调用本方法<b>不改变状态</b>：
+     * 归档的条目不该被重新激活 —— 它的版本已被替代，
+     * 重新生效会让「当时在效的是什么」这个问题再次答错。
+     *
+     * @param now 更新时间
+     * @return 状态为生效的条目
+     */
+    public KnowledgeItem activated(Instant now) {
+        if (status == ItemStatus.ARCHIVED) {
+            return this;
+        }
+        return withStatus(ItemStatus.ACTIVE, now);
+    }
+
+    /**
+     * 转为归档 —— 被新版本替代后旧条目的状态。
+     *
+     * <p><b>归档不等于删除</b>：原始记录全部保留，
+     * 仍可按版本与生效时间查回（见 ADR-001 D2）。
+     *
+     * <p>已归档的条目再调用本方法<b>不改变状态</b> ——
+     * 重复归档无意义，且会刷新更新时间、掩盖真实状态流转时刻。
+     *
+     * @param now 更新时间
+     * @return 状态为归档的条目
+     */
+    public KnowledgeItem archived(Instant now) {
+        if (status == ItemStatus.ARCHIVED) {
+            return this;
+        }
+        return withStatus(ItemStatus.ARCHIVED, now);
     }
 }

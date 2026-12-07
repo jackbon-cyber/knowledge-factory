@@ -14,8 +14,11 @@ import com.company.bj.agent.memorykb.factory.trace.AgentTrace;
 import com.company.bj.agent.memorykb.factory.trace.AgentTraceRepository;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -64,8 +67,45 @@ public class CuratorService {
     /** 审核服务 —— 闸门开启时策展产出待审核方案而非直接写入。 */
     private ApprovalService approvalService;
 
+    /** 归纳服务 —— 跨条目归纳的编排者。 */
+    private CurationSynthesisService synthesisService;
+
+    /** 是否启用跨条目归纳 —— 见 design.md D2，默认关闭。 */
+    private boolean crossItemSynthesisEnabled;
+
     /** 审核闸门是否开启。 */
     private boolean approvalGateEnabled;
+
+    /** 是否允许单信源退化路径 —— 见 design.md D4，默认关闭。 */
+    private boolean allowSingleSourceFallback;
+
+    /**
+     * 装配阶段三的版本治理开关。
+     *
+     * <p>装配期由 {@code KnowledgeFactoryConfiguration} 调用。未装配时按
+     * <b>关闭</b>处理 —— 退化路径是兼容期的保险丝，不是默认行为。
+     *
+     * @param allowSingleSourceFallback 是否允许单信源退化路径
+     */
+    public void attachVersionGovernance(boolean allowSingleSourceFallback) {
+        this.allowSingleSourceFallback = allowSingleSourceFallback;
+    }
+
+    /**
+     * 装配跨条目归纳能力。
+     *
+     * <p>装配期由 {@code KnowledgeFactoryConfiguration} 调用。
+     * 未装配时按<b>关闭</b>处理 —— 归纳会把多条标记合并成一条知识，
+     * 默认开启会让「产出物对应哪个缺口」变得不明确。
+     *
+     * @param synthesisService      归纳服务
+     * @param crossItemSynthesisEnabled 是否启用归纳
+     */
+    public void attachSynthesisService(CurationSynthesisService synthesisService,
+                                       boolean crossItemSynthesisEnabled) {
+        this.synthesisService = synthesisService;
+        this.crossItemSynthesisEnabled = crossItemSynthesisEnabled;
+    }
 
     /**
      * 装配审核服务 —— 打破审核服务与策展服务之间的循环依赖。
@@ -111,6 +151,9 @@ public class CuratorService {
      * 策展一批待处理标记 —— 一次处理一条（见 design.md D7）。
      *
      * <p>阶段一不做批量归纳：单条处理足以验证闭环能转，且失败时容易定位。
+     * 阶段三起，跨条目归纳作为<b>独立入口</b>存在（见 {@link #curateSynthesized()}），
+     * 不混进这条单条路径 —— 两套路径混在一起会让「这次产出是单条还是归纳的」
+     * 变得不可辨，而产出物必须能追溯到它的来源。
      *
      * @param limit 本次最多处理的标记数
      * @return 策展运行记录
@@ -151,6 +194,145 @@ public class CuratorService {
     }
 
     /**
+     * 跨条目归纳 —— 把多条同主题标记汇聚成一条知识。
+     *
+     * <p><b>这是策展轨相对业务轨的核心增量</b>（见阶段三 design.md D2）。
+     * 阶段一走单条处理，知识库增长速度受限于人工策展节奏；
+     * 归纳让「多条零散标记」能收敛成「一条可信知识」。
+     *
+     * <p><b>冲突只记录不裁决</b>：同主题标记给出不同主张时，
+     * 记录冲突并跳过该组 —— 裁决交由阶段二的审核闸门承接。
+     *
+     * <p><b>产出走同一套写入路径</b>（见 design.md D9）：归纳产出的条目
+     * 与单条产出的条目共用 {@link KnowledgeWriter}，两套路径必然出现行为分叉。
+     *
+     * @param limit 本次最多处理的标记组数
+     * @return 归纳结果
+     */
+    public SynthesisRun curateSynthesized(int limit) {
+        return curateSynthesized(limit, List.of());
+    }
+
+    /**
+     * 跨条目归纳 —— 排除已被单条路径处理过的标记。
+     *
+     * <p><b>为什么需要排除</b>：单条路径处理过的标记，在审核闸门开启时
+     * <b>仍是待处理状态</b>（要等人批准）。若归纳路径不排除它们，
+     * 同一批标记会被两条路径各处理一次 ——
+     * 单条路径产出一个方案，归纳路径又产出一个方案，
+     * 审核队列里出现两份重复方案，而知识库里也可能落两份内容。
+     *
+     * <p><b>归纳优先还是单条优先</b>：调度器先跑单条再跑归纳，
+     * 因此单条路径「先到先得」。这是刻意的 —— 单条处理更容易定位失败，
+     * 归纳失败时留下的单条方案仍然可审。
+     *
+     * @param limit            本次最多处理的标记组数
+     * @param excludedFlagIds  本次排除的标记标识
+     * @return 归纳结果
+     */
+    public SynthesisRun curateSynthesized(int limit, List<String> excludedFlagIds) {
+        if (!crossItemSynthesisEnabled || synthesisService == null) {
+            log.info("跨条目归纳未启用，跳过本次归纳");
+            return SynthesisRun.disabled();
+        }
+
+        Set<String> excluded = excludedFlagIds == null ? Set.of() : Set.copyOf(excludedFlagIds);
+        List<KnowledgeFlag> pending = flags.findByStatus(FlagStatus.PENDING).stream()
+                .filter(flag -> !excluded.contains(flag.id()))
+                .toList();
+        List<CurationSynthesisService.FlagGroup> groups = synthesisService.groupByTopic(pending);
+
+        List<String> processedFlagIds = new ArrayList<>();
+        List<String> updatedItemIds = new ArrayList<>();
+        List<String> conflictedTopics = new ArrayList<>();
+        int budget = Math.max(0, limit);
+
+        for (CurationSynthesisService.FlagGroup group : groups) {
+            if (group.members().size() < 2) {
+                // 单条不归纳 —— 交给单条处理路径
+                continue;
+            }
+            if (processedFlagIds.size() >= budget) {
+                break;
+            }
+
+            // 每条标记都要有权威信源才谈得上归纳
+            Map<String, String> sources = resolveSources(group);
+            if (sources.size() < group.members().size()) {
+                log.info("主题 {} 的标记组中仍有缺信源的标记，本次不归纳", group.topic());
+                continue;
+            }
+
+            CurationSynthesisService.SynthesisResult result =
+                    synthesisService.synthesize(group, sources, Instant.now());
+            if (result.status() != CurationSynthesisService.SynthesisStatus.SYNTHESIZED) {
+                conflictedTopics.add(group.topic());
+                continue;
+            }
+
+            String sourceId = sources.get(group.members().get(0).id());
+            if (approvalGateEnabled) {
+                String submitted = approvalService.submitWithRelatedFlags(
+                        result.flagIds(), result.title(), result.content(),
+                        sourceId, group.members().get(0).traceId());
+                processedFlagIds.addAll(result.flagIds());
+                log.info("归纳产出已提交待审核：{}", submitted);
+                continue;
+            }
+
+            KnowledgeWriter.WriteResult written = writer.writeWithRelatedFlags(
+                    result.flagIds(), result.title(), result.content(), sourceId,
+                    result.sourceRefs(), result.group().topic());
+            processedFlagIds.addAll(result.flagIds());
+            if (written.succeeded()) {
+                KnowledgeItem item = written.written().orElseThrow();
+                updatedItemIds.add(item.id());
+                // 闸门关闭时没有「批准」动作，条目同样须生效 ——
+                // 否则「写但不审」会退化成「写完但业务轨看不见」。
+                writer.activate(item.id());
+            }
+        }
+
+        return new SynthesisRun(true, processedFlagIds, updatedItemIds, conflictedTopics);
+    }
+
+    /**
+     * 解析一组标记各自的权威信源。
+     *
+     * @param group 标记组
+     * @return 标记标识到信源标识的映射，缺信源的标记不在其中
+     */
+    private Map<String, String> resolveSources(CurationSynthesisService.FlagGroup group) {
+        Map<String, String> sources = new LinkedHashMap<>();
+        for (KnowledgeFlag flag : group.members()) {
+            Optional<String> source = findAuthoritativeSource(flag);
+            source.ifPresent(value -> sources.put(flag.id(), value));
+        }
+        return sources;
+    }
+
+    /**
+     * 归纳运行结果。
+     *
+     * @param enabled        归纳是否启用
+     * @param processedFlagIds 参与归纳的标记标识
+     * @param updatedItemIds 归纳产出写入的条目标识
+     * @param conflictedTopics 检出冲突的主题
+     */
+    public record SynthesisRun(boolean enabled, List<String> processedFlagIds,
+                                List<String> updatedItemIds, List<String> conflictedTopics) {
+
+        /**
+         * 构造「归纳未启用」的结果。
+         *
+         * @return 归纳结果
+         */
+        public static SynthesisRun disabled() {
+            return new SynthesisRun(false, List.of(), List.of(), List.of());
+        }
+    }
+
+    /**
      * 策展一条标记。
      *
      * <p><b>审核闸门开启时只产出待审核方案，不写知识库</b>：
@@ -187,10 +369,11 @@ public class CuratorService {
 
         // 写入顺序：先关系库（拿到条目 id 与版本），后向量库（正文与向量）。
         // 见阶段一 design.md D2 —— 两套存储的关联靠这个顺序建立。
+        // 写入器内部已完成向量正文写入与标记置为已解决，此处不再重复。
         KnowledgeItem item = writeKnowledgeItem(plan);
-        writeVectorContent(plan, item);
-
-        flags.updateStatus(flag.id(), FlagStatus.RESOLVED);
+        // 闸门关闭时没有「批准」动作 —— 条目须直接生效，
+        // 否则「写但不审」会退化成「写完但业务轨看不见」（阶段三 design.md D11）。
+        writer.activate(item.id());
         return CuratorOutcome.succeeded(flag.id(), List.of(item.id()));
     }
 
@@ -221,22 +404,53 @@ public class CuratorService {
     /**
      * 找出该标记对应的权威信源。
      *
+     * <p><b>按主题精确匹配</b>（见阶段三 design.md D4）：标记的描述即主题，
+     * 策展按主题找到登记过的权威信源。找不到时默认<b>保持待处理</b> ——
+     * 「先改了再说」正是错误自我强化的起点。
+     *
+     * <p><b>单信源退化路径已被移除</b>：阶段一那条「恰好只有一个权威信源就用它」
+     * 的分支会让「主题映射配错了」这件事看起来「好像能跑」，
+     * 主题匹配就永远得不到真正验证。迁移期可用
+     * {@code KB_ALLOW_SINGLE_SOURCE_FALLBACK} 临时开启。
+     *
      * @param flag 待处理的标记
      * @return 权威信源标识，无权威信源时为空
      */
     private Optional<String> findAuthoritativeSource(KnowledgeFlag flag) {
-        // 以标记的描述作为主题去登记过的信源里找。
-        // 阶段一的信源注册是显式的：部署方登记「哪个信源是权威的」，
-        // 策展按主题匹配到它。
         String topic = flag.description();
         Optional<String> found = provenance.findAuthoritativeSourceFor(topic);
         if (found.isPresent()) {
             return found;
         }
-        // 退化路径：若登记里恰好只有一个权威信源，就用它 ——
-        // 阶段一的信源数量少，这样能跑通闭环；阶段三会补更精确的匹配。
-        List<String> authoritative = provenance.authoritativeSourceIds();
-        return authoritative.size() == 1 ? Optional.of(authoritative.get(0)) : Optional.empty();
+        if (allowSingleSourceFallback) {
+            // 兼容期路径：登记里恰好只有一个权威信源时用它。
+            List<String> authoritative = provenance.authoritativeSourceIds();
+            if (authoritative.size() == 1) {
+                log.info("标记 {} 主题 {} 未登记信源，按单信源兼容路径采用 {}",
+                        flag.id(), topic, authoritative.get(0));
+                return Optional.of(authoritative.get(0));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * 列出「有标记但找不到权威信源」的待处理标记。
+     *
+     * <p><b>这是部署检查清单的工具</b> —— 主题到信源的映射没配全时，
+     * 策展会把这些标记全部原样留下。这个列表让运维一眼看出
+     * 哪些主题还没配信源，而不必去翻日志。
+     *
+     * @return 缺信源的待处理标记列表
+     */
+    public List<KnowledgeFlag> pendingFlagsWithoutSource() {
+        List<KnowledgeFlag> result = new ArrayList<>();
+        for (KnowledgeFlag flag : flags.findByStatus(FlagStatus.PENDING)) {
+            if (findAuthoritativeSource(flag).isEmpty()) {
+                result.add(flag);
+            }
+        }
+        return result;
     }
 
     /**
@@ -263,26 +477,30 @@ public class CuratorService {
     /**
      * 写入知识条目的治理元数据（关系库）。
      *
+     * <p><b>走 {@link KnowledgeWriter} 这条唯一写入路径</b>（见 ADR-001 D9）：
+     * 版本链的建立、旧版本归档、状态流转都在写入器里完成。
+     * 这里若自己拼装条目，「单条处理」与「跨条目归纳」两条路径
+     * 就会写出行为不一致的数据 —— 分叉出的 bug 只会出现在其中一条上。
+     *
+     * <p><b>主题即文档标识</b>：标记的描述就是知识主题，
+     * 同一主题的多次策展落到同一条文档，版本链随之成立。
+     *
      * @param plan 策展方案
      * @return 写入的条目
      */
     private KnowledgeItem writeKnowledgeItem(CurationPlan plan) {
-        Instant now = Instant.now();
-        String documentId = "kf-" + UUID.randomUUID();
-        KnowledgeItem item;
-        if (plan.createsNewItem()) {
-            item = KnowledgeItem.draft(UUID.randomUUID().toString(), documentId, plan.itemType(),
-                    plan.title(), now, plan.sourceRefs(), now);
-        } else {
-            // 错误类标记：改现有条目。找不到现有条目时按新建处理。
-            Optional<KnowledgeItem> existing = items.findLatestByDocumentId(documentId);
-            item = existing
-                    .map(current -> current.revised(plan.sourceRefs(), now, now)
-                            .withStatus(ItemStatus.DRAFT, now))
-                    .orElseGet(() -> KnowledgeItem.draft(UUID.randomUUID().toString(), documentId,
-                            plan.itemType(), plan.title(), now, plan.sourceRefs(), now));
+        KnowledgeWriter.WriteResult result = writer.writeWithRelatedFlags(
+                List.of(plan.flag().id()), plan.title(), plan.content(),
+                plan.sourceRefs().get(0).sourceId(), plan.sourceRefs(), plan.flag().description());
+        if (!result.succeeded()) {
+            throw new IllegalStateException(result.message());
         }
-        items.save(item);
+        KnowledgeItem item = result.written().orElseThrow();
+        // 审核闸门关闭时没有「批准」动作，但条目仍须生效 ——
+        // 闸门关掉的本意是「写但不审」，不是「写完但谁也看不见」。
+        // 闸门开启时条目在批准那一刻才生效（见 ApprovalService.writeToKnowledge）。
+        writer.activate(item.id());
+        // 写入器已把标记置为已解决，调用方不再重复置状态
         return item;
     }
 
@@ -353,6 +571,30 @@ public class CuratorService {
     }
 
     /**
+     * 查询在给定时刻生效的知识条目。
+     *
+     * <p>「回答正确不代表引用正确」—— 一条知识被新版本替代后，
+     * 旧版本若仍能被检索到，业务智能体会拿着过期结论继续干活。
+     * 本入口按生效时间返回「当时在效的那一版」。
+     *
+     * @param at 查询时刻
+     * @return 在该时刻生效的条目列表
+     */
+    public List<KnowledgeItem> effectiveItemsAt(java.time.Instant at) {
+        return items.findEffectiveAt(at);
+    }
+
+    /**
+     * 查询在给定时刻生效且已确认可用的条目。
+     *
+     * @param at 查询时刻
+     * @return 生效且状态为生效的条目列表
+     */
+    public List<KnowledgeItem> activeEffectiveItemsAt(java.time.Instant at) {
+        return items.findEffectiveAt(at, ItemStatus.ACTIVE);
+    }
+
+    /**
      * 判断当前是否有待处理的缺口标记。
      *
      * <p>调度器用它判断「这次触发值不值得」——
@@ -398,8 +640,6 @@ public class CuratorService {
                 provenance.cite(sourceId, title, Instant.now()));
         CurationPlan plan = CurationPlan.of(flag, title, content, ItemType.DOMAIN, refs, null);
         KnowledgeItem item = writeKnowledgeItem(plan);
-        writeVectorContent(plan, item);
-        flags.updateStatus(flagId, FlagStatus.RESOLVED);
         return "已写入知识条目 " + item.id() + "（版本 " + item.version() + "），标记已置为已解决。";
     }
 }

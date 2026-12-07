@@ -48,6 +48,15 @@ public class ChromaKnowledgeRetriever implements TimedKnowledgeRetriever {
     private final ChromaProperties props;
 
     /**
+     * 知识可见性 —— 决定哪些命中对业务轨可见。
+     *
+     * <p><b>默认全部放行</b>：底座层不知道治理层的存在，
+     * 未装配治理能力时行为与从前完全一致。增强层装配后会替换成
+     * 按治理元数据过滤的实现。
+     */
+    private KnowledgeVisibility visibility = new KnowledgeVisibility.Permissive();
+
+    /**
      * 构造检索器。
      *
      * @param chroma     Chroma 客户端
@@ -55,9 +64,23 @@ public class ChromaKnowledgeRetriever implements TimedKnowledgeRetriever {
      * @param props      Chroma 配置，提供知识库集合名
      */
     public ChromaKnowledgeRetriever(ChromaClient chroma, EmbeddingService embeddings, ChromaProperties props) {
+        this(chroma, embeddings, props, new KnowledgeVisibility.Permissive());
+    }
+
+    /**
+     * 构造检索器 —— 显式指定知识可见性。
+     *
+     * @param chroma      Chroma 客户端
+     * @param embeddings  嵌入服务，用于把查询文本转换为查询向量
+     * @param props       Chroma 配置，提供知识库集合名
+     * @param visibility  知识可见性，决定哪些命中对业务轨可见
+     */
+    public ChromaKnowledgeRetriever(ChromaClient chroma, EmbeddingService embeddings,
+            ChromaProperties props, KnowledgeVisibility visibility) {
         this.chroma = chroma;
         this.embeddings = embeddings;
         this.props = props;
+        this.visibility = visibility == null ? new KnowledgeVisibility.Permissive() : visibility;
     }
 
     @Override
@@ -84,7 +107,8 @@ public class ChromaKnowledgeRetriever implements TimedKnowledgeRetriever {
         double searchMs = elapsedMillis(searchStart);
 
         List<RetrievedChunk> chunks = toRetrievedChunks(result, scoreThreshold);
-        return new TimedRetrieval(chunks, new RetrievalTimings(embeddingMs, searchMs));
+        List<RetrievedChunk> visible = visibility.visible(chunks);
+        return new TimedRetrieval(visible, new RetrievalTimings(embeddingMs, searchMs));
     }
 
     /**

@@ -34,6 +34,11 @@ public class JdbcKnowledgeItemRepository implements KnowledgeItemRepository {
     /** 按标识查询。 */
     private static final String SELECT_BY_ID = "SELECT * FROM " + TABLE + " WHERE id = ?";
 
+    /** 更新已存在的条目。 */
+    private static final String UPDATE = "UPDATE " + TABLE
+            + " SET type = ?, title = ?, version = ?, effective_from = ?, status = ?,"
+            + " source_refs = ?, updated_at = ? WHERE id = ?";
+
     /** 按文档标识查询最新版本。 */
     private static final String SELECT_LATEST = "SELECT * FROM " + TABLE
             + " WHERE document_id = ? ORDER BY version DESC LIMIT 1";
@@ -45,6 +50,34 @@ public class JdbcKnowledgeItemRepository implements KnowledgeItemRepository {
     /** 查全部历史版本。 */
     private static final String SELECT_VERSIONS = "SELECT * FROM " + TABLE
             + " WHERE document_id = ? ORDER BY version ASC";
+
+    /**
+     * 查询某时刻生效的条目。
+     *
+     * <p><b>过滤在窗口函数之前</b>：先按 {@code effective_from <= at} 缩小候选集，
+     * 再在候选集内取每个文档的最大版本。若反过来（先取最大版本再过滤生效时间），
+     * 一个 v2 生效于未来的条目会把 v1 挡掉 —— 查历史时刻时反而查不到在效的那一版。
+     *
+     * <p><b>用窗口函数而非分组后回表</b>：MySQL 8 与 PostgreSQL 12+ 均支持
+     * {@code ROW_NUMBER() OVER (PARTITION BY ...)}，H2 亦支持 —— 三方言通用。
+     * 不用 {@code GROUP BY + HAVING} 是因为后者在 H2 与 MySQL 的
+     * 「宽松分组」行为不一致，容易在切换方言时静默返回错行。
+     */
+    private static final String SELECT_EFFECTIVE_AT = "SELECT * FROM ("
+            + " SELECT i.*, ROW_NUMBER() OVER (PARTITION BY i.document_id"
+            + " ORDER BY i.version DESC) AS rn FROM " + TABLE + " i"
+            + " WHERE i.effective_from <= ?) t"
+            + " WHERE t.rn = 1 ORDER BY t.effective_from DESC";
+
+    /** 查询某时刻生效且状态为指定的条目。 */
+    private static final String SELECT_EFFECTIVE_AT_BY_STATUS = "SELECT * FROM ("
+            + " SELECT i.*, ROW_NUMBER() OVER (PARTITION BY i.document_id"
+            + " ORDER BY i.version DESC) AS rn FROM " + TABLE + " i"
+            + " WHERE i.effective_from <= ?) t"
+            + " WHERE t.rn = 1 AND t.status = ? ORDER BY t.effective_from DESC";
+
+    /** 查全部条目 —— 一致性巡检需要与向量库做差集。 */
+    private static final String SELECT_ALL = "SELECT * FROM " + TABLE;
 
     /** 溯源引用的 JSON 反序列化目标。 */
     private static final TypeReference<List<SourceRef>> REF_LIST = new TypeReference<>() {
@@ -73,6 +106,15 @@ public class JdbcKnowledgeItemRepository implements KnowledgeItemRepository {
     }
 
     @Override
+    public void update(KnowledgeItem item) {
+        jdbc.update(UPDATE,
+                item.type().name(), item.title(), item.version(),
+                Timestamp.from(item.effectiveFrom()), item.status().name(),
+                writeSourceRefs(item.sourceRefs()), Timestamp.from(item.updatedAt()),
+                item.id());
+    }
+
+    @Override
     public Optional<KnowledgeItem> findById(String id) {
         List<KnowledgeItem> found = jdbc.query(SELECT_BY_ID, this::mapRow, id);
         return found.isEmpty() ? Optional.empty() : Optional.of(found.get(0));
@@ -92,6 +134,22 @@ public class JdbcKnowledgeItemRepository implements KnowledgeItemRepository {
     @Override
     public List<KnowledgeItem> findAllVersions(String documentId) {
         return jdbc.query(SELECT_VERSIONS, this::mapRow, documentId);
+    }
+
+    @Override
+    public List<KnowledgeItem> findEffectiveAt(java.time.Instant at) {
+        return jdbc.query(SELECT_EFFECTIVE_AT, this::mapRow, Timestamp.from(at));
+    }
+
+    @Override
+    public List<KnowledgeItem> findEffectiveAt(java.time.Instant at, ItemStatus status) {
+        return jdbc.query(SELECT_EFFECTIVE_AT_BY_STATUS, this::mapRow,
+                Timestamp.from(at), status.name());
+    }
+
+    @Override
+    public List<KnowledgeItem> findAll() {
+        return jdbc.query(SELECT_ALL, this::mapRow);
     }
 
     /**

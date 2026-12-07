@@ -1,6 +1,7 @@
 package com.company.bj.agent.memorykb.factory.schedule;
 
 import com.company.bj.agent.memorykb.factory.approval.ApprovalService;
+import com.company.bj.agent.memorykb.factory.curator.CuratorRun;
 import com.company.bj.agent.memorykb.factory.curator.CuratorService;
 import java.util.Optional;
 import java.util.UUID;
@@ -93,7 +94,8 @@ public class CuratorScheduler {
                 return "没有待处理的缺口标记，本次不产生策展运行。";
             }
             var run = curator.curatePending(properties.curatorBatchSize());
-            return "策展运行 " + run.id() + " 完成，状态 " + run.status() + "。";
+            String summary = "策展运行 " + run.id() + " 完成，状态 " + run.status() + "。";
+            return summary + runSynthesis(run);
         } catch (RuntimeException e) {
             // 单次失败不导致调度器停止 —— 下一个周期照常再试
             log.warn("策展调度本次触发失败：{}", e.getMessage());
@@ -102,6 +104,37 @@ public class CuratorScheduler {
             // 释放锁 —— 即使策展失败也要释放，否则后续策展全被挡住。
             // 锁本身还带过期时间兜底进程崩溃的情况。
             locks.release(holderId);
+        }
+    }
+
+    /**
+     * 在单条策展之后追加跨条目归纳。
+     *
+     * <p><b>顺序：先单条、后归纳</b>。单条路径「先到先得」——
+     * 已被单条处理的标记不再进入归纳，避免同一批标记产出两份重复方案。
+     *
+     * <p><b>归纳失败不影响单条结果</b>：归纳是增量能力，
+     * 它挂了不该让已经成功的单条策展看起来像失败。
+     *
+     * @param run 单条策展运行记录
+     * @return 追加的结果说明
+     */
+    private String runSynthesis(CuratorRun run) {
+        if (!properties.crossItemSynthesisEnabled()) {
+            return "";
+        }
+        try {
+            var synthesis = curator.curateSynthesized(properties.curatorBatchSize(),
+                    run.flagsProcessed());
+            if (!synthesis.enabled()) {
+                return "";
+            }
+            return " 归纳处理 " + synthesis.processedFlagIds().size() + " 条标记，"
+                    + "产出 " + synthesis.updatedItemIds().size() + " 条知识，"
+                    + "冲突主题 " + synthesis.conflictedTopics().size() + " 个。";
+        } catch (RuntimeException e) {
+            log.warn("跨条目归纳本次执行失败（单条策展结果不受影响）：{}", e.getMessage());
+            return " 跨条目归纳本次执行失败：" + e.getMessage();
         }
     }
 

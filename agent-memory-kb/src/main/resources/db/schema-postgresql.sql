@@ -1,9 +1,12 @@
--- 知识工厂阶段一：治理数据存储（见 design.md D2）
+-- 知识工厂治理数据存储 —— PostgreSQL 方言
 --
--- 四张表存治理元数据，知识正文与向量仍在向量库，两者通过 document_id 关联。
--- 刻意不把版本 / 生效时间 / 状态塞进向量库 metadata ——
--- 向量库的元数据列若未在初始化时显式定义，后续带元数据条件的查询会报错，
--- 且排查极费时间。
+-- 见 design.md D6：建表脚本按方言分发，本文件由 KB_DB_DIALECT=postgresql 选中。
+--
+-- 与 H2 版的差异只有两处：
+--   1. CLOB   → TEXT      （PostgreSQL 的 TEXT 无长度上限，语义等价）
+--   2. BOOLEAN 保持原样    （PostgreSQL 原生支持，无需改成 TINYINT(1)）
+-- 其余 DDL 与 H2 版逐字一致 —— 表名、列名、索引名、索引列序完全相同，
+-- 保证三方言下的治理表结构语义一致（见 spec「三种方言的表结构与索引语义一致」）。
 
 -- 缺口标记：业务智能体上报的「哪里不对」
 CREATE TABLE IF NOT EXISTS kb_flag (
@@ -25,7 +28,7 @@ CREATE TABLE IF NOT EXISTS kb_agent_trace (
     agent_id   VARCHAR(128) NOT NULL,
     session_id VARCHAR(128) NOT NULL,
     input      TEXT         NOT NULL,
-    steps      CLOB,
+    steps      TEXT,
     output     TEXT,
     created_at TIMESTAMP    NOT NULL
 );
@@ -40,7 +43,7 @@ CREATE TABLE IF NOT EXISTS kb_knowledge_item (
     version        INT          NOT NULL,
     effective_from TIMESTAMP    NOT NULL,
     status         VARCHAR(16)  NOT NULL,
-    source_refs    CLOB,
+    source_refs    TEXT,
     updated_at     TIMESTAMP    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_kb_item_status ON kb_knowledge_item (status, effective_from);
@@ -51,19 +54,13 @@ CREATE TABLE IF NOT EXISTS kb_curator_run (
     id                VARCHAR(36) PRIMARY KEY,
     started_at        TIMESTAMP   NOT NULL,
     finished_at       TIMESTAMP,
-    flags_processed   CLOB,
-    knowledge_updated CLOB,
+    flags_processed   TEXT,
+    knowledge_updated TEXT,
     status            VARCHAR(16),
     -- 审核闸门状态：闸门关闭时写入的知识未经人工审核，事后必须可追溯
     approval_gate_enabled BOOLEAN
 );
 CREATE INDEX IF NOT EXISTS idx_kb_run_started ON kb_curator_run (started_at);
-
--- 知识工厂阶段二：策展审核与调度（见 design.md D4、D2）
---
--- 三张新表：修复方案（工作项）、审核记录（只追加事件）、互斥锁（共享仲裁点）。
--- 刻意把方案与审核记录分表 —— 方案有状态会变，审核记录只追加不改。
--- 互斥锁单独成表 —— 调度必然多实例部署，内存锁在实例间互不可见。
 
 -- 修复方案：策展产出的待审核工作项
 CREATE TABLE IF NOT EXISTS kb_curation_plan (
@@ -76,7 +73,9 @@ CREATE TABLE IF NOT EXISTS kb_curation_plan (
     status         VARCHAR(16)  NOT NULL,
     submitted_at   TIMESTAMP    NOT NULL,
     written_at     TIMESTAMP,
-    failure_reason VARCHAR(512)
+    failure_reason VARCHAR(512),
+    -- 跨条目归纳时参与归纳的全部标记标识（JSON 数组）—— 单条处理时为空
+    related_flag_ids TEXT
 );
 -- 待审核队列按提交时间升序 —— 最早的方案先审
 CREATE INDEX IF NOT EXISTS idx_kb_plan_status ON kb_curation_plan (status, submitted_at);

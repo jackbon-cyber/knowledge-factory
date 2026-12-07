@@ -1,5 +1,12 @@
 package com.company.bj.agent.memorykb.factory.approval;
 
+import com.company.bj.agent.memorykb.factory.GovernanceJson;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -24,13 +31,13 @@ public class JdbcCurationProposalRepository implements CurationProposalRepositor
     /** 插入语句。 */
     private static final String INSERT = "INSERT INTO " + TABLE
             + " (id, flag_id, title, content, source_id, trace_id, status,"
-            + " submitted_at, written_at, failure_reason)"
-            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + " submitted_at, written_at, failure_reason, related_flag_ids)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     /** 更新语句 —— 方案状态流转时使用。 */
     private static final String UPDATE = "UPDATE " + TABLE
             + " SET title = ?, content = ?, source_id = ?, trace_id = ?, status = ?,"
-            + " submitted_at = ?, written_at = ?, failure_reason = ?"
+            + " submitted_at = ?, written_at = ?, failure_reason = ?, related_flag_ids = ?"
             + " WHERE id = ?";
 
     /** 按标识查询。 */
@@ -51,13 +58,30 @@ public class JdbcCurationProposalRepository implements CurationProposalRepositor
     /** 数据库访问入口。 */
     private final JdbcTemplate jdbc;
 
+    /** JSON 序列化器。 */
+    private final ObjectMapper mapper;
+
     /**
      * 构造仓储实现。
+     *
+     * <p>不注入 mapper 的重载 —— 内部自建一个治理专用 mapper。
+     * 保留它是为了不破坏既有调用方（单元测试与装配代码）。
      *
      * @param dataSource 数据源
      */
     public JdbcCurationProposalRepository(DataSource dataSource) {
+        this(dataSource, GovernanceJson.newMapper());
+    }
+
+    /**
+     * 构造仓储实现。
+     *
+     * @param dataSource 数据源
+     * @param mapper     JSON 序列化器
+     */
+    public JdbcCurationProposalRepository(DataSource dataSource, ObjectMapper mapper) {
         this.jdbc = new JdbcTemplate(dataSource);
+        this.mapper = GovernanceJson.withJavaTime(mapper);
     }
 
     @Override
@@ -66,13 +90,49 @@ public class JdbcCurationProposalRepository implements CurationProposalRepositor
                 plan.title(), plan.content(), plan.sourceId(), plan.traceId(),
                 plan.status().name(), Timestamp.from(plan.submittedAt()),
                 plan.writtenAt() == null ? null : Timestamp.from(plan.writtenAt()),
-                plan.failureReason(), plan.id());
+                plan.failureReason(), writeRelatedFlagIds(plan.relatedFlagIds()), plan.id());
         if (updated == 0) {
             jdbc.update(INSERT,
                     plan.id(), plan.flagId(), plan.title(), plan.content(), plan.sourceId(),
                     plan.traceId(), plan.status().name(), Timestamp.from(plan.submittedAt()),
                     plan.writtenAt() == null ? null : Timestamp.from(plan.writtenAt()),
-                    plan.failureReason());
+                    plan.failureReason(), writeRelatedFlagIds(plan.relatedFlagIds()));
+        }
+    }
+
+    /**
+     * 把参与归纳的标记标识序列化为 JSON。
+     *
+     * @param flagIds 标记标识列表
+     * @return JSON 文本，无标识时返回 {@code null}
+     */
+    private String writeRelatedFlagIds(List<String> flagIds) {
+        if (flagIds == null || flagIds.isEmpty()) {
+            return null;
+        }
+        try {
+            return mapper.writeValueAsString(flagIds);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("参与标记标识序列化失败", e);
+        }
+    }
+
+    /**
+     * 反序列化参与归纳的标记标识。
+     *
+     * @param json JSON 文本
+     * @return 标记标识列表，无数据时返回空列表
+     */
+    private List<String> readRelatedFlagIds(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<String> ids = mapper.readValue(json, new TypeReference<List<String>>() {
+            });
+            return ids == null ? List.of() : ids;
+        } catch (JsonProcessingException e) {
+            return List.of();
         }
     }
 
@@ -117,7 +177,8 @@ public class JdbcCurationProposalRepository implements CurationProposalRepositor
                 PlanStatus.parse(rs.getString("status")),
                 toInstant(rs.getTimestamp("submitted_at")),
                 toInstant(rs.getTimestamp("written_at")),
-                rs.getString("failure_reason"));
+                rs.getString("failure_reason"),
+                readRelatedFlagIds(rs.getString("related_flag_ids")));
     }
 
     /**

@@ -44,4 +44,22 @@ public interface KnowledgeFlagRepository {
      * @return 是否确实更新了（标识不存在时为 {@code false}）
      */
     boolean updateStatus(String id, FlagStatus newStatus);
+
+    /**
+     * 查询创建时间早于给定阈值的标记。
+     *
+     * <p>用于老化清理 —— 找出「堆了很久还没人管」的标记。
+     * 返回结果按上报时间升序，保证清理顺序稳定可复现。
+     *
+     * <p><b>默认实现抛异常</b>：这是阶段三新增的端口方法，
+     * 用 default 抛出而不是抽象方法，是为了<b>不破坏既有实现</b> ——
+     * 存量仓储与测试替身不必立刻跟上新方法。
+     *
+     * @param threshold 阈值时刻
+     * @return 早于阈值创建的标记列表
+     * @throws UnsupportedOperationException 实现未支持该查询时抛出
+     */
+    default List<KnowledgeFlag> findCreatedBefore(java.time.Instant threshold) {
+        throw new UnsupportedOperationException("该实现未支持按创建时间查询标记");
+    }
 }

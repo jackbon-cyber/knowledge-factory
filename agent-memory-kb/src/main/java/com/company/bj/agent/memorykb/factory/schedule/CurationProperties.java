@@ -14,13 +14,15 @@ import java.time.Duration;
  * @param curatorBatchSize     单次策展运行最多处理的标记数
  * @param lockLease            互斥锁租期 —— 需大于单次策展的最长耗时
  * @param approvalGateEnabled  审核闸门是否开启
+ * @param crossItemSynthesisEnabled 跨条目归纳是否启用
  */
 public record CurationProperties(
     boolean schedulerEnabled,
     Duration scheduleInterval,
     int curatorBatchSize,
     Duration lockLease,
-    boolean approvalGateEnabled) {
+    boolean approvalGateEnabled,
+    boolean crossItemSynthesisEnabled) {
 
     /** 默认单次处理的标记数。 */
     public static final int DEFAULT_BATCH_SIZE = 10;
@@ -32,10 +34,27 @@ public record CurationProperties(
     public static final Duration DEFAULT_INTERVAL = Duration.ofHours(1);
 
     /**
-     * 构造默认配置：调度关闭、闸门开启。
+     * 构造默认配置：调度关闭、闸门开启、归纳关闭。
      */
     public CurationProperties() {
-        this(false, DEFAULT_INTERVAL, DEFAULT_BATCH_SIZE, DEFAULT_LOCK_LEASE, true);
+        this(false, DEFAULT_INTERVAL, DEFAULT_BATCH_SIZE, DEFAULT_LOCK_LEASE, true, false);
+    }
+
+    /**
+     * 构造配置 —— 归纳关闭。
+     *
+     * <p>保留这个重载是为了不破坏既有调用方（单元测试与装配代码）。
+     *
+     * @param schedulerEnabled    定时调度是否启用
+     * @param scheduleInterval    调度周期间隔
+     * @param curatorBatchSize    单次策展运行最多处理的标记数
+     * @param lockLease           互斥锁租期
+     * @param approvalGateEnabled 审核闸门是否开启
+     */
+    public CurationProperties(boolean schedulerEnabled, Duration scheduleInterval,
+            int curatorBatchSize, Duration lockLease, boolean approvalGateEnabled) {
+        this(schedulerEnabled, scheduleInterval, curatorBatchSize, lockLease,
+                approvalGateEnabled, false);
     }
 
     /**

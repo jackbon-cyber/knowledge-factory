@@ -3,6 +3,7 @@ package com.company.bj.agent.memorykb.factory.curator;
 import com.company.bj.agent.memorykb.factory.flag.FlagStatus;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
 import com.company.bj.agent.memorykb.factory.item.ItemType;
+import com.company.bj.agent.memorykb.factory.item.KnowledgeDocumentId;
 import com.company.bj.agent.memorykb.factory.item.KnowledgeItem;
 import com.company.bj.agent.memorykb.factory.item.KnowledgeItemRepository;
 import com.company.bj.agent.memorykb.factory.provenance.ProvenanceService;
@@ -76,24 +77,107 @@ public class KnowledgeWriter {
      * @return 写入结果
      */
     public WriteResult write(String flagId, String title, String content, String sourceId) {
+        return writeWithRelatedFlags(List.of(flagId), title, content, sourceId, null);
+    }
+
+    /**
+     * 按信源与正文写入知识库，并把全部参与标记置为已解决。
+     *
+     * <p><b>跨条目归纳专用</b>（见 design.md D9）：归纳产出的条目与单条产出的
+     * 条目走<b>同一段写入逻辑</b> —— 两套路径必然出现行为分叉，
+     * 而分叉出的 bug 只会出现在其中一条路径上，极难发现。
+     *
+     * @param flagIds   参与归纳的标记标识
+     * @param title     知识标题
+     * @param content   知识正文
+     * @param sourceId  权威信源标识
+     * @param sourceRefs 溯源引用，可为 {@code null}（此时按 sourceId 生成单条引用）
+     * @return 写入结果
+     */
+    public WriteResult writeWithRelatedFlags(List<String> flagIds, String title, String content,
+                                             String sourceId, List<SourceRef> sourceRefs) {
+        return writeWithRelatedFlags(flagIds, title, content, sourceId, sourceRefs, null);
+    }
+
+    /**
+     * 按信源与正文写入知识库，并把全部参与标记置为已解决 —— 显式指定知识主题。
+     *
+     * <p><b>主题决定文档标识</b>：同一主题的多次策展落到同一条文档，
+     * 版本链随之成立（见 {@link KnowledgeDocumentId}）。不传主题时
+     * 回退到用标题派生 —— 保证仍是一条可版本化的文档，而不是随机标识。
+     *
+     * @param flagIds   参与归纳的标记标识
+     * @param title     知识标题
+     * @param content   知识正文
+     * @param sourceId  权威信源标识
+     * @param sourceRefs 溯源引用，可为 {@code null}
+     * @param topic     知识主题，可为 {@code null}（回退到标题）
+     * @return 写入结果
+     */
+    public WriteResult writeWithRelatedFlags(List<String> flagIds, String title, String content,
+                                             String sourceId, List<SourceRef> sourceRefs,
+                                             String topic) {
         if (!provenance.isAuthoritative(sourceId)) {
-            log.info("信源 {} 非权威，标记 {} 保持待处理", sourceId, flagId);
+            log.info("信源 {} 非权威，标记 {} 保持待处理", sourceId, flagIds);
             return WriteResult.rejected("信源 " + sourceId + " 未登记为权威来源，标记保持待处理。");
         }
 
-        List<SourceRef> refs = List.of(provenance.cite(sourceId, title, Instant.now()));
+        List<SourceRef> refs = sourceRefs == null || sourceRefs.isEmpty()
+                ? List.of(provenance.cite(sourceId, title, Instant.now()))
+                : List.copyOf(sourceRefs);
 
         // 写入顺序：先关系库（拿到条目 id 与版本），后向量库（正文与向量）。
         // 见阶段一 design.md D2 —— 两套存储的关联靠这个顺序建立。
         Instant now = Instant.now();
-        String documentId = "kf-" + UUID.randomUUID();
-        KnowledgeItem item = KnowledgeItem.draft(UUID.randomUUID().toString(), documentId,
-                ItemType.DOMAIN, title, now, refs, now);
+        String documentId = KnowledgeDocumentId.of(topic == null || topic.isBlank()
+                ? title : topic);
+
+        // 同一主题再次策展 = 新版本替代旧版本。
+        // 旧版本必须先转归档，否则「当时在效的是什么」这个问题会同时命中两个版本。
+        Optional<KnowledgeItem> previous = items.findLatestByDocumentId(documentId);
+        previous.ifPresent(old -> items.update(old.archived(now)));
+
+        KnowledgeItem item = previous
+                .map(old -> old.revised(refs, now, now))
+                .orElseGet(() -> KnowledgeItem.draft(UUID.randomUUID().toString(), documentId,
+                        ItemType.DOMAIN, title, now, refs, now));
         items.save(item);
         writeVectorContent(documentId, title, content, item);
 
-        flags.updateStatus(flagId, FlagStatus.RESOLVED);
+        for (String flagId : flagIds) {
+            flags.updateStatus(flagId, FlagStatus.RESOLVED);
+        }
         return WriteResult.written(item);
+    }
+
+    /**
+     * 把一条草稿条目转为生效 —— 审核批准时的动作。
+     *
+     * <p><b>「批准」即「确认可用」</b>：阶段三 design.md D11 决定
+     * 条目状态的推进点落在审核闸门 —— 人在方案上签字的那一刻，
+     * 就是确认这条知识可用、可以进业务轨的时刻。因此本方法由
+     * {@code ApprovalService} 在批准后调用。
+     *
+     * <p><b>只推进草稿</b>：已生效的条目重复激活无意义，
+     * 已归档的条目不该复活（见 {@link KnowledgeItem#activated}）。
+     *
+     * @param itemId 条目标识
+     * @return 激活后的条目，条目不存在时为空
+     */
+    public Optional<KnowledgeItem> activate(String itemId) {
+        Optional<KnowledgeItem> found = items.findById(itemId);
+        if (found.isEmpty()) {
+            log.warn("条目 {} 不存在，无法激活", itemId);
+            return Optional.empty();
+        }
+        KnowledgeItem activated = found.get().activated(Instant.now());
+        if (activated.status() == found.get().status()) {
+            // 状态没变就不必写库 —— 避免无意义的更新时间抖动
+            return found;
+        }
+        items.update(activated);
+        log.info("知识条目 {} 已转为生效", itemId);
+        return Optional.of(activated);
     }
 
     /**
