@@ -1,5 +1,6 @@
 package com.company.bj.agent.memorykb.factory.item;
 
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -33,6 +34,19 @@ public final class KnowledgeDocumentId {
     /** 哈希保留的十六进制字符数。 */
     private static final int HASH_LENGTH = 16;
 
+    /**
+     * 业务域在哈希输入中的编码方式 —— 长度前缀。
+     *
+     * <p><b>为什么用长度前缀而不是分隔符</b>：域标识与主题都可能含
+     * 空格、冒号等字符。用分隔符就必然有「分隔符本身能被伪造出碰撞」的问题
+     * —— 比如域 {@code a} 配主题 {@code b:c}，与域 {@code a:b} 配主题 {@code c}。
+     *
+     * <p>长度前缀让编码<b>无歧义</b>：域的字符数写在最前面，
+     * 读到这个数字就知道域在哪里结束，剩下的全是主题。
+     * 同时它避开了不可见字符 —— 那些字符在编辑器与日志里都是 Trouble。
+     */
+    private static final String DOMAIN_LENGTH_PREFIX = "%d:";
+
     private KnowledgeDocumentId() {
     }
 
@@ -49,11 +63,39 @@ public final class KnowledgeDocumentId {
      * @throws IllegalArgumentException 主题为空时抛出
      */
     public static String of(String topic) {
-        String normalized = normalize(topic);
-        if (normalized.isEmpty()) {
+        return of(KnowledgeDomain.DEFAULT_DOMAIN_ID, topic);
+    }
+
+    /**
+     * 按业务域与主题派生文档标识。
+     *
+     * <p><b>为什么要把业务域算进标识</b>：文档标识代表「一条文档」，
+     * 而版本链的含义是「同一条文档的多个版本」。两个不同业务域的同名主题
+     * 是<b>两条不同的文档</b> —— 它们的口径、权威信源、审核标准都不同。
+     * 若标识只按主题派生，两个域的条目会落到同一条文档上，
+     * 版本链互相污染 ——「按文档查历史版本」会查出另一个域的条目，
+     * 而且其中一个域的写入会把另一个域的条目误判为「被替代」而归档。
+     *
+     * <p><b>缺省域下与既有结果一致</b>：单域部署时标识与只按主题派生时相同，
+     * 存量数据无需重算 —— 这是向后兼容的关键。
+     *
+     * @param domainId 业务域标识，空白时回落为缺省域
+     * @param topic    知识主题
+     * @return 派生出的文档标识
+     * @throws IllegalArgumentException 主题为空时抛出
+     */
+    public static String of(String domainId, String topic) {
+        String normalizedTopic = normalize(topic);
+        if (normalizedTopic.isEmpty()) {
             throw new IllegalArgumentException("knowledge topic must not be blank");
         }
-        return PREFIX + sha256Hex(normalized).substring(0, HASH_LENGTH);
+        String normalizedDomain = KnowledgeDomain.normalize(domainId);
+        // 缺省域不参与哈希输入 —— 保证单域部署的标识与引入域之前完全一致
+        String seed = KnowledgeDomain.isDefault(normalizedDomain)
+                ? normalizedTopic
+                : String.format(DOMAIN_LENGTH_PREFIX, normalizedDomain.length())
+                    + normalizedDomain + normalizedTopic;
+        return PREFIX + sha256Hex(seed).substring(0, HASH_LENGTH);
     }
 
     /**

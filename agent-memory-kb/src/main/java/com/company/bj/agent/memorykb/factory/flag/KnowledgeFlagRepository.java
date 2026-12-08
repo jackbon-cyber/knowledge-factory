@@ -37,6 +37,28 @@ public interface KnowledgeFlagRepository {
     List<KnowledgeFlag> findByStatus(FlagStatus status);
 
     /**
+     * 按状态与业务域查询标记。
+     *
+     * <p>域隔离的读侧入口 —— 策展按域取待处理标记，
+     * 观测视图按域统计缺口积压。
+     *
+     * <p><b>默认实现退化为「取全部再过滤」</b>：这样存量仓储实现
+     * 与测试替身不必立刻跟上 —— 它们仍能工作，只是效率低一些。
+     * 真实实现（{@code JdbcKnowledgeFlagRepository}）走 SQL 下推。
+     *
+     * @param status   状态
+     * @param domainId 业务域标识，空白时回落为缺省域
+     * @return 标记列表
+     */
+    default List<KnowledgeFlag> findByStatusAndDomain(FlagStatus status, String domainId) {
+        String normalized = com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain
+                .normalize(domainId);
+        return findByStatus(status).stream()
+                .filter(flag -> normalized.equals(flag.domainId()))
+                .toList();
+    }
+
+    /**
      * 更新标记状态。
      *
      * @param id       标记标识

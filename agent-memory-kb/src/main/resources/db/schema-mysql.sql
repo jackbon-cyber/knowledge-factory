@@ -19,6 +19,7 @@
 CREATE TABLE IF NOT EXISTS kb_flag (
     `id`          VARCHAR(36)  NOT NULL,
     `agent_id`    VARCHAR(128) NOT NULL,
+    `domain_id`   VARCHAR(64)  NOT NULL DEFAULT 'default',
     `trace_id`    VARCHAR(36),
     `issue_type`  VARCHAR(16)  NOT NULL,
     `description` LONGTEXT     NOT NULL,
@@ -27,7 +28,9 @@ CREATE TABLE IF NOT EXISTS kb_flag (
     `created_at`  DATETIME(6)  NOT NULL,
     PRIMARY KEY (`id`),
     -- 按状态查待处理标记，按上报时间升序 —— 最早的缺口优先处理
-    KEY idx_kb_flag_status (`status`, `created_at`)
+    KEY idx_kb_flag_status (`status`, `created_at`),
+    -- 按域查待处理标记 —— 域隔离的读侧入口
+    KEY idx_kb_flag_domain (`domain_id`, `status`, `created_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
 -- 运行轨迹：业务智能体一次运行的完整执行过程，含工具调用链
@@ -47,6 +50,7 @@ CREATE TABLE IF NOT EXISTS kb_agent_trace (
 CREATE TABLE IF NOT EXISTS kb_knowledge_item (
     `id`             VARCHAR(36)  NOT NULL,
     `document_id`    VARCHAR(128) NOT NULL,
+    `domain_id`      VARCHAR(64)  NOT NULL DEFAULT 'default',
     `type`           VARCHAR(16)  NOT NULL,
     `title`          VARCHAR(256) NOT NULL,
     `version`        INT          NOT NULL,
@@ -56,7 +60,9 @@ CREATE TABLE IF NOT EXISTS kb_knowledge_item (
     `updated_at`     DATETIME(6)  NOT NULL,
     PRIMARY KEY (`id`),
     KEY idx_kb_item_status (`status`, `effective_from`),
-    KEY idx_kb_item_document (`document_id`)
+    KEY idx_kb_item_document (`document_id`),
+    -- 按域查条目 —— 域隔离的读侧入口
+    KEY idx_kb_item_domain (`domain_id`, `status`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
 -- 策展运行记录：知识工厂的运行日志

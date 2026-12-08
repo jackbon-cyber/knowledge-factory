@@ -1,5 +1,6 @@
 package com.company.bj.agent.memorykb.factory.item;
 
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import com.company.bj.agent.memorykb.factory.provenance.SourceRef;
 import java.time.Instant;
 import java.util.List;
@@ -23,6 +24,7 @@ import java.util.UUID;
  *
  * @param id            条目标识
  * @param documentId    关联的向量库文档标识
+ * @param domainId      业务域标识 —— 条目的归属边界
  * @param type          条目类型
  * @param title         标题
  * @param version       版本号
@@ -34,6 +36,7 @@ import java.util.UUID;
 public record KnowledgeItem(
         String id,
         String documentId,
+        String domainId,
         ItemType type,
         String title,
         int version,
@@ -43,7 +46,32 @@ public record KnowledgeItem(
         Instant updatedAt) {
 
     /**
-     * 构造一条草稿状态的条目。
+     * 构造一条条目 —— 归入缺省业务域。
+     *
+     * <p><b>为什么保留这个重载</b>：记录的主构造器带域标识，
+     * 但既有调用方（测试替身、单域部署的写入路径）不需要关心域。
+     * 保留重载让它们<b>不必改动</b> —— 向后兼容不该以「所有调用点都要改」
+     * 的形式实现。
+     *
+     * @param id            条目标识
+     * @param documentId    关联文档标识
+     * @param type          条目类型
+     * @param title         标题
+     * @param version       版本号
+     * @param effectiveFrom 生效时间
+     * @param status        状态
+     * @param sourceRefs    溯源引用
+     * @param updatedAt     更新时间
+     */
+    public KnowledgeItem(String id, String documentId, ItemType type, String title, int version,
+                         Instant effectiveFrom, ItemStatus status, List<SourceRef> sourceRefs,
+                         Instant updatedAt) {
+        this(id, documentId, KnowledgeDomain.DEFAULT_DOMAIN_ID, type, title, version,
+                effectiveFrom, status, sourceRefs, updatedAt);
+    }
+
+    /**
+     * 构造一条草稿状态的条目 —— 归入缺省业务域。
      *
      * <p>策展首次写入的条目一律为草稿 —— 新生成的知识尚未被验证，
      * 直接生效会让未经确认的内容进入业务轨的检索结果。
@@ -61,6 +89,28 @@ public record KnowledgeItem(
     public static KnowledgeItem draft(String id, String documentId, ItemType type, String title,
                                       Instant effectiveFrom, List<SourceRef> sourceRefs,
                                       Instant updatedAt) {
+        return draft(id, documentId, KnowledgeDomain.DEFAULT_DOMAIN_ID, type, title,
+                effectiveFrom, sourceRefs, updatedAt);
+    }
+
+    /**
+     * 构造一条草稿状态的条目 —— 指定业务域。
+     *
+     * @param id            条目标识
+     * @param documentId    关联文档标识
+     * @param domainId      业务域标识，空白时回落为缺省域
+     * @param type          条目类型
+     * @param title         标题
+     * @param effectiveFrom 生效时间
+     * @param sourceRefs    溯源引用
+     * @param updatedAt     更新时间
+     * @return 状态为草稿、版本为 1 的条目
+     * @throws IllegalArgumentException 标识或标题为空时抛出
+     */
+    public static KnowledgeItem draft(String id, String documentId, String domainId,
+                                      ItemType type, String title,
+                                      Instant effectiveFrom, List<SourceRef> sourceRefs,
+                                      Instant updatedAt) {
         if (id == null || id.isBlank()) {
             throw new IllegalArgumentException("item id must not be blank");
         }
@@ -70,9 +120,9 @@ public record KnowledgeItem(
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("item title must not be blank");
         }
-        return new KnowledgeItem(id, documentId, type, title, 1, effectiveFrom,
-                ItemStatus.DRAFT, sourceRefs == null ? List.of() : List.copyOf(sourceRefs),
-                updatedAt);
+        return new KnowledgeItem(id, documentId, KnowledgeDomain.normalize(domainId), type,
+                title, 1, effectiveFrom, ItemStatus.DRAFT,
+                sourceRefs == null ? List.of() : List.copyOf(sourceRefs), updatedAt);
     }
 
     /**
@@ -89,7 +139,7 @@ public record KnowledgeItem(
      * @return 更新后的条目
      */
     public KnowledgeItem revised(List<SourceRef> newSourceRefs, Instant newEffectiveFrom, Instant now) {
-        return new KnowledgeItem(UUID.randomUUID().toString(), documentId, type, title,
+        return new KnowledgeItem(UUID.randomUUID().toString(), documentId, domainId, type, title,
                 version + 1, newEffectiveFrom, status,
                 newSourceRefs == null ? List.of() : List.copyOf(newSourceRefs), now);
     }
@@ -102,7 +152,7 @@ public record KnowledgeItem(
      * @return 状态已更新的条目
      */
     public KnowledgeItem withStatus(ItemStatus newStatus, Instant now) {
-        return new KnowledgeItem(id, documentId, type, title, version, effectiveFrom,
+        return new KnowledgeItem(id, documentId, domainId, type, title, version, effectiveFrom,
                 newStatus, sourceRefs, now);
     }
 

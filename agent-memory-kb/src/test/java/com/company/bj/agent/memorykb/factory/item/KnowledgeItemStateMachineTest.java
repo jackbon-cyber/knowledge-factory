@@ -38,6 +38,7 @@ class KnowledgeItemStateMachineTest {
             CREATE TABLE kb_knowledge_item (
                 id VARCHAR(36) PRIMARY KEY,
                 document_id VARCHAR(128) NOT NULL,
+                domain_id VARCHAR(64) NOT NULL DEFAULT 'default',
                 type VARCHAR(16) NOT NULL,
                 title VARCHAR(256) NOT NULL,
                 version INT NOT NULL,

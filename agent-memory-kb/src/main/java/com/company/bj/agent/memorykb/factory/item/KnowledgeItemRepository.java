@@ -59,6 +59,25 @@ public interface KnowledgeItemRepository {
     List<KnowledgeItem> findByStatus(ItemStatus status);
 
     /**
+     * 按业务域查询条目。
+     *
+     * <p>域隔离的读侧入口 —— 观测视图按域统计条目分布时使用。
+     *
+     * <p><b>默认实现退化为「取全部再过滤」</b>：存量仓储实现与测试替身
+     * 不必立刻跟上 —— 它们仍能工作，只是效率低一些。
+     *
+     * @param domainId 业务域标识，空白时回落为缺省域
+     * @return 该域下的条目列表
+     */
+    default List<KnowledgeItem> findByDomain(String domainId) {
+        String normalized = com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain
+                .normalize(domainId);
+        return findAll().stream()
+                .filter(item -> normalized.equals(item.domainId()))
+                .toList();
+    }
+
+    /**
      * 查询一个文档的全部历史版本。
      *
      * <p>归档的条目仍可通过本方法查回 —— 归档不等于删除，

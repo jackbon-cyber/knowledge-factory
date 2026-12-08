@@ -1,6 +1,7 @@
 package com.company.bj.agent.memorykb.factory.item;
 
 import com.company.bj.agent.memorykb.factory.GovernanceJson;
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import com.company.bj.agent.memorykb.factory.provenance.SourceAuthority;
 import com.company.bj.agent.memorykb.factory.provenance.SourceRef;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -28,8 +29,9 @@ public class JdbcKnowledgeItemRepository implements KnowledgeItemRepository {
 
     /** 插入语句。 */
     private static final String INSERT = "INSERT INTO " + TABLE
-            + " (id, document_id, type, title, version, effective_from, status, source_refs, updated_at)"
-            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + " (id, document_id, domain_id, type, title, version, effective_from, status,"
+            + " source_refs, updated_at)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     /** 按标识查询。 */
     private static final String SELECT_BY_ID = "SELECT * FROM " + TABLE + " WHERE id = ?";
@@ -46,6 +48,10 @@ public class JdbcKnowledgeItemRepository implements KnowledgeItemRepository {
     /** 按状态查询。 */
     private static final String SELECT_BY_STATUS = "SELECT * FROM " + TABLE
             + " WHERE status = ? ORDER BY effective_from DESC";
+
+    /** 按业务域查询。 */
+    private static final String SELECT_BY_DOMAIN = "SELECT * FROM " + TABLE
+            + " WHERE domain_id = ? ORDER BY effective_from DESC";
 
     /** 查全部历史版本。 */
     private static final String SELECT_VERSIONS = "SELECT * FROM " + TABLE
@@ -100,8 +106,8 @@ public class JdbcKnowledgeItemRepository implements KnowledgeItemRepository {
     @Override
     public void save(KnowledgeItem item) {
         jdbc.update(INSERT,
-                item.id(), item.documentId(), item.type().name(), item.title(), item.version(),
-                Timestamp.from(item.effectiveFrom()), item.status().name(),
+                item.id(), item.documentId(), item.domainId(), item.type().name(), item.title(),
+                item.version(), Timestamp.from(item.effectiveFrom()), item.status().name(),
                 writeSourceRefs(item.sourceRefs()), Timestamp.from(item.updatedAt()));
     }
 
@@ -129,6 +135,12 @@ public class JdbcKnowledgeItemRepository implements KnowledgeItemRepository {
     @Override
     public List<KnowledgeItem> findByStatus(ItemStatus status) {
         return jdbc.query(SELECT_BY_STATUS, this::mapRow, status.name());
+    }
+
+    @Override
+    public List<KnowledgeItem> findByDomain(String domainId) {
+        return jdbc.query(SELECT_BY_DOMAIN, this::mapRow,
+                KnowledgeDomain.normalize(domainId));
     }
 
     @Override
@@ -199,6 +211,7 @@ public class JdbcKnowledgeItemRepository implements KnowledgeItemRepository {
         return new KnowledgeItem(
                 rs.getString("id"),
                 rs.getString("document_id"),
+                rs.getString("domain_id"),
                 ItemType.parse(rs.getString("type")),
                 rs.getString("title"),
                 rs.getInt("version"),

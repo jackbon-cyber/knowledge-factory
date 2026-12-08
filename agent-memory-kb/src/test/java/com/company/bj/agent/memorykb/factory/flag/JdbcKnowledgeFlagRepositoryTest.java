@@ -37,6 +37,7 @@ class JdbcKnowledgeFlagRepositoryTest {
             CREATE TABLE kb_flag (
                 id VARCHAR(36) PRIMARY KEY,
                 agent_id VARCHAR(128) NOT NULL,
+                domain_id VARCHAR(64) NOT NULL DEFAULT 'default',
                 trace_id VARCHAR(36),
                 issue_type VARCHAR(16) NOT NULL,
                 description TEXT NOT NULL,

@@ -103,12 +103,14 @@ class CuratorSchedulerTest {
         jdbc.execute("""
             CREATE TABLE kb_flag (
                 id VARCHAR(36) PRIMARY KEY, agent_id VARCHAR(128) NOT NULL,
+                domain_id VARCHAR(64) NOT NULL DEFAULT 'default',
                 trace_id VARCHAR(36), issue_type VARCHAR(16) NOT NULL,
                 description TEXT NOT NULL, suggestion TEXT, status VARCHAR(16) NOT NULL,
                 created_at TIMESTAMP NOT NULL)""");
         jdbc.execute("""
             CREATE TABLE kb_knowledge_item (
                 id VARCHAR(36) PRIMARY KEY, document_id VARCHAR(128) NOT NULL,
+                domain_id VARCHAR(64) NOT NULL DEFAULT 'default',
                 type VARCHAR(16) NOT NULL, title VARCHAR(256) NOT NULL, version INT NOT NULL,
                 effective_from TIMESTAMP NOT NULL, status VARCHAR(16) NOT NULL,
                 source_refs CLOB, updated_at TIMESTAMP NOT NULL)""");

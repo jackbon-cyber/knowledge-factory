@@ -1,5 +1,6 @@
 package com.company.bj.agent.memorykb.factory.flag;
 
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -29,8 +30,9 @@ public class JdbcKnowledgeFlagRepository implements KnowledgeFlagRepository {
 
     /** 插入语句。 */
     private static final String INSERT = "INSERT INTO " + TABLE
-            + " (id, agent_id, trace_id, issue_type, description, suggestion, status, created_at)"
-            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+            + " (id, agent_id, domain_id, trace_id, issue_type, description, suggestion,"
+            + " status, created_at)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     /** 按标识查询。 */
     private static final String SELECT_BY_ID = "SELECT * FROM " + TABLE + " WHERE id = ?";
@@ -39,10 +41,15 @@ public class JdbcKnowledgeFlagRepository implements KnowledgeFlagRepository {
     private static final String SELECT_BY_STATUS = "SELECT * FROM " + TABLE
             + " WHERE status = ? ORDER BY created_at ASC, id ASC";
 
+    /** 按状态与业务域查询，按上报时间升序。 */
+    private static final String SELECT_BY_STATUS_AND_DOMAIN = "SELECT * FROM " + TABLE
+            + " WHERE status = ? AND domain_id = ? ORDER BY created_at ASC, id ASC";
+
     /** 更新状态。 */
     private static final String UPDATE_STATUS = "UPDATE " + TABLE + " SET status = ? WHERE id = ?";
 
-    /** 按创建时间查询早于阈值的标记，按上报时间升序。 */    private static final String SELECT_CREATED_BEFORE = "SELECT * FROM " + TABLE
+    /** 按创建时间查询早于阈值的标记，按上报时间升序。 */
+    private static final String SELECT_CREATED_BEFORE = "SELECT * FROM " + TABLE
             + " WHERE created_at < ? ORDER BY created_at ASC, id ASC";
 
     private final JdbcTemplate jdbc;
@@ -59,7 +66,7 @@ public class JdbcKnowledgeFlagRepository implements KnowledgeFlagRepository {
     @Override
     public void save(KnowledgeFlag flag) {
         jdbc.update(INSERT,
-                flag.id(), flag.agentId(), flag.traceId(),
+                flag.id(), flag.agentId(), flag.domainId(), flag.traceId(),
                 flag.issueType().name(), flag.description(), flag.suggestion(),
                 flag.status().name(), Timestamp.from(flag.createdAt()));
     }
@@ -73,6 +80,12 @@ public class JdbcKnowledgeFlagRepository implements KnowledgeFlagRepository {
     @Override
     public List<KnowledgeFlag> findByStatus(FlagStatus status) {
         return jdbc.query(SELECT_BY_STATUS, this::mapRow, status.name());
+    }
+
+    @Override
+    public List<KnowledgeFlag> findByStatusAndDomain(FlagStatus status, String domainId) {
+        return jdbc.query(SELECT_BY_STATUS_AND_DOMAIN, this::mapRow, status.name(),
+                KnowledgeDomain.normalize(domainId));
     }
 
     @Override
@@ -99,6 +112,7 @@ public class JdbcKnowledgeFlagRepository implements KnowledgeFlagRepository {
         return new KnowledgeFlag(
                 rs.getString("id"),
                 rs.getString("agent_id"),
+                rs.getString("domain_id"),
                 rs.getString("trace_id"),
                 IssueType.parse(rs.getString("issue_type")),
                 rs.getString("description"),

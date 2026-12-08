@@ -12,6 +12,7 @@
 CREATE TABLE IF NOT EXISTS kb_flag (
     id          VARCHAR(36)  PRIMARY KEY,
     agent_id    VARCHAR(128) NOT NULL,
+    domain_id   VARCHAR(64)  NOT NULL DEFAULT 'default',
     trace_id    VARCHAR(36),
     issue_type  VARCHAR(16)  NOT NULL,
     description TEXT         NOT NULL,
@@ -21,6 +22,8 @@ CREATE TABLE IF NOT EXISTS kb_flag (
 );
 -- 按状态查待处理标记，按上报时间升序 —— 最早的缺口优先处理
 CREATE INDEX IF NOT EXISTS idx_kb_flag_status ON kb_flag (status, created_at);
+-- 按域查待处理标记 —— 域隔离的读侧入口
+CREATE INDEX IF NOT EXISTS idx_kb_flag_domain ON kb_flag (domain_id, status, created_at);
 
 -- 运行轨迹：业务智能体一次运行的完整执行过程，含工具调用链
 CREATE TABLE IF NOT EXISTS kb_agent_trace (
@@ -38,6 +41,7 @@ CREATE INDEX IF NOT EXISTS idx_kb_trace_agent ON kb_agent_trace (agent_id, creat
 CREATE TABLE IF NOT EXISTS kb_knowledge_item (
     id             VARCHAR(36)  PRIMARY KEY,
     document_id    VARCHAR(128) NOT NULL,
+    domain_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
     type           VARCHAR(16)  NOT NULL,
     title          VARCHAR(256) NOT NULL,
     version        INT          NOT NULL,
@@ -48,6 +52,8 @@ CREATE TABLE IF NOT EXISTS kb_knowledge_item (
 );
 CREATE INDEX IF NOT EXISTS idx_kb_item_status ON kb_knowledge_item (status, effective_from);
 CREATE INDEX IF NOT EXISTS idx_kb_item_document ON kb_knowledge_item (document_id);
+-- 按域查条目 —— 域隔离的读侧入口
+CREATE INDEX IF NOT EXISTS idx_kb_item_domain ON kb_knowledge_item (domain_id, status);
 
 -- 策展运行记录：知识工厂的运行日志
 CREATE TABLE IF NOT EXISTS kb_curator_run (
