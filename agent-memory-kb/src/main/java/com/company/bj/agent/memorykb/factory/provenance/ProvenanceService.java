@@ -1,5 +1,6 @@
 package com.company.bj.agent.memorykb.factory.provenance;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,6 +27,9 @@ public class ProvenanceService {
 
     /** 已记录的冲突，按主题索引。 */
     private final Map<String, SourceConflict> conflicts = new ConcurrentHashMap<>();
+
+    /** 跨业务域的同名主题冲突，单独存放以免与同域主张冲突互相覆盖。 */
+    private final Map<String, SourceConflict> crossDomainConflicts = new ConcurrentHashMap<>();
 
     /**
      * 登记信源的权威等级。
@@ -90,6 +94,62 @@ public class ProvenanceService {
         SourceConflict conflict = SourceConflict.unresolved(topic, sourceIds, now);
         conflicts.put(topic, conflict);
         return conflict;
+    }
+
+    /**
+     * 记录一次跨业务域的同名主题冲突。
+     *
+     * <p><b>为什么单独一个方法而不是复用 {@link #recordConflict}</b>：
+     * 跨域冲突的「涉及方」是<b>业务域</b>而不是信源。两者混在一个键空间里，
+     * 会出现「同域的主张冲突」与「跨域的主题冲突」互相覆盖 ——
+     * 后记录的会顶掉先记录的，冲突信息丢失。
+     *
+     * <p>因此跨域冲突用<b>带域前缀的键</b>单独存放。
+     * 前缀里带长度是为了避免与普通主题键碰撞
+     * （普通主题理论上可以长得像前缀）。
+     *
+     * @param topic   规范化后的主题
+     * @param domains 涉及的业务域标识
+     * @param now     记录时间
+     * @return 冲突记录
+     */
+    public SourceConflict recordCrossDomainConflict(String topic, List<String> domains,
+                                                    java.time.Instant now) {
+        String key = crossDomainKey(topic);
+        List<String> involved = domains == null ? List.of() : List.copyOf(domains);
+        SourceConflict conflict = SourceConflict.unresolved(topic, involved, now);
+        crossDomainConflicts.put(key, conflict);
+        return conflict;
+    }
+
+    /**
+     * 查某主题的跨业务域冲突记录。
+     *
+     * @param topic 主题
+     * @return 冲突记录，不存在时为空
+     */
+    public Optional<SourceConflict> findCrossDomainConflict(String topic) {
+        return Optional.ofNullable(crossDomainConflicts.get(crossDomainKey(topic)));
+    }
+
+    /**
+     * 列出全部跨业务域的冲突记录。
+     *
+     * @return 冲突记录列表
+     */
+    public List<SourceConflict> crossDomainConflicts() {
+        return new ArrayList<>(crossDomainConflicts.values());
+    }
+
+    /**
+     * 构造跨域冲突的存储键。
+     *
+     * @param topic 主题
+     * @return 存储键
+     */
+    private static String crossDomainKey(String topic) {
+        String normalized = topic == null ? "" : topic;
+        return "cross-domain:" + normalized.length() + ":" + normalized;
     }
 
     /**

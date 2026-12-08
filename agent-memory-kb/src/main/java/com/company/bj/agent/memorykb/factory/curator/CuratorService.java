@@ -15,6 +15,7 @@ import com.company.bj.agent.memorykb.factory.trace.AgentTraceRepository;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -240,11 +241,25 @@ public class CuratorService {
         List<KnowledgeFlag> pending = flags.findByStatus(FlagStatus.PENDING).stream()
                 .filter(flag -> !excluded.contains(flag.id()))
                 .toList();
+
+        // 跨域同名主题：不合并，记为待人工裁决的冲突。
+        // 自动裁决需要跨域的权威性排序规则 —— 那是另一个议题。
+        List<CurationGrouping.CrossDomainTopic> crossDomainTopics =
+                synthesisService.findCrossDomainTopics(pending);
+        Set<String> crossDomainTopicNames = new LinkedHashSet<>();
+        for (CurationGrouping.CrossDomainTopic crossDomain : crossDomainTopics) {
+            crossDomainTopicNames.add(crossDomain.topic());
+            log.info("主题 {} 在多个业务域出现（{}），不跨域合并，记为待人工裁决的冲突",
+                    crossDomain.topic(), String.join(", ", crossDomain.domains()));
+            provenance.recordCrossDomainConflict(crossDomain.topic(),
+                    crossDomain.domains(), Instant.now());
+        }
+
         List<CurationSynthesisService.FlagGroup> groups = synthesisService.groupByTopic(pending);
 
         List<String> processedFlagIds = new ArrayList<>();
         List<String> updatedItemIds = new ArrayList<>();
-        List<String> conflictedTopics = new ArrayList<>();
+        List<String> conflictedTopics = new ArrayList<>(crossDomainTopicNames);
         int budget = Math.max(0, limit);
 
         for (CurationSynthesisService.FlagGroup group : groups) {
@@ -254,6 +269,15 @@ public class CuratorService {
             }
             if (processedFlagIds.size() >= budget) {
                 break;
+            }
+            // 跨域同名主题不归纳 —— 分组已按域隔离，所以这里出现的组是
+            // 「某一域内部的组」，但该主题在别的域也存在。
+            // 各自归纳虽然不产生合并条目，却会让两个域对同一主题各产出一条
+            // 口径不同的知识 —— 那仍然是跨域污染，只是形态更隐蔽。
+            // 正确做法是都不归纳，交给人裁决。
+            if (crossDomainTopicNames.contains(group.topic())) {
+                log.info("主题 {} 跨域出现，本轮不归纳，留待人工裁决", group.topic());
+                continue;
             }
 
             // 每条标记都要有权威信源才谈得上归纳

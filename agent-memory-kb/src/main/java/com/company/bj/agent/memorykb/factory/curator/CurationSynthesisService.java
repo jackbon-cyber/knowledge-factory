@@ -44,6 +44,25 @@ public class CurationSynthesisService {
     }
 
     /**
+     * 检出跨业务域的同名主题。
+     *
+     * <p><b>跨域同名主题不合并，而是记为待人工裁决的冲突</b>：
+     * 自动裁决需要跨域的权威性排序规则，那是另一个议题。
+     *
+     * @param flags 待处理标记列表
+     * @return 跨域同名主题列表
+     */
+    public List<CurationGrouping.CrossDomainTopic> findCrossDomainTopics(List<KnowledgeFlag> flags) {
+        List<String> topics = new ArrayList<>();
+        List<String> domains = new ArrayList<>();
+        for (KnowledgeFlag flag : flags) {
+            topics.add(flag.description());
+            domains.add(flag.domainId());
+        }
+        return CurationGrouping.findCrossDomainTopics(topics, domains);
+    }
+
+    /**
      * 按主题分组待处理标记。
      *
      * @param flags 待处理标记列表
@@ -51,10 +70,12 @@ public class CurationSynthesisService {
      */
     public List<FlagGroup> groupByTopic(List<KnowledgeFlag> flags) {
         List<String> topics = new ArrayList<>();
+        List<String> domains = new ArrayList<>();
         for (KnowledgeFlag flag : flags) {
             topics.add(flag.description());
+            domains.add(flag.domainId());
         }
-        var groups = CurationGrouping.groupByTopic(topics);
+        var groups = CurationGrouping.groupByTopicAndDomain(topics, domains);
 
         List<FlagGroup> result = new ArrayList<>();
         for (var entry : groups.entrySet()) {
@@ -62,7 +83,10 @@ public class CurationSynthesisService {
             for (int index : entry.getValue()) {
                 members.add(flags.get(index));
             }
-            result.add(new FlagGroup(entry.getKey(), members));
+            // 分组键是「域 + 主题」的复合键，但组内持有的是<b>纯主题</b> ——
+            // 标题与冲突记录都只该用主题，复合键会污染这两处。
+            String topic = CurationGrouping.normalize(members.get(0).description());
+            result.add(new FlagGroup(topic, members));
         }
         return result;
     }
@@ -194,10 +218,31 @@ public class CurationSynthesisService {
     /**
      * 一组同主题的标记。
      *
+     * <p><b>主题与业务域分开持有</b>：分组键是「域 + 主题」，
+     * 但产出知识的标题、冲突记录的信源主题都只该用<b>主题</b> ——
+     * 若把分组键（含域）当作主题用，产出的知识标题会带上
+     * 「6:sales」这种内部编码，冲突记录的主题也会对不上人认识的主题。
+     *
      * @param topic   规范化后的主题
+     * @param domainId 该组所属的业务域标识
      * @param members 组内标记
      */
-    public record FlagGroup(String topic, List<KnowledgeFlag> members) {
+    public record FlagGroup(String topic, String domainId, List<KnowledgeFlag> members) {
+
+        /**
+         * 构造标记组 —— 业务域取自组内首条标记。
+         *
+         * <p>组内标记必然同域（分组时已按域隔离），
+         * 所以取首条的域标识是准确的。
+         *
+         * @param topic   规范化后的主题
+         * @param members 组内标记
+         */
+        public FlagGroup(String topic, List<KnowledgeFlag> members) {
+            this(topic, members.isEmpty()
+                    ? com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain.DEFAULT_DOMAIN_ID
+                    : members.get(0).domainId(), members);
+        }
     }
 
     /**
