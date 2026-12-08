@@ -25,6 +25,34 @@ export interface SearchRequest {
   logic: FilterLogic
   topK: number
   scoreThreshold?: number
+  /**
+   * 业务域标识。
+   *
+   * <p><b>省略即不按域过滤</b> —— 与后端的语义一致（白名单式）。
+   * 传空字符串等同于不传。
+   */
+  domainId?: string
+}
+
+/** 缺省业务域标识 —— 与后端 `KnowledgeDomain.DEFAULT_DOMAIN_ID` 一致。 */
+export const DEFAULT_DOMAIN_ID = 'default'
+
+/** 按业务域分组的缺口积压。 */
+export interface DomainBacklog {
+  domainId: string
+  pendingCount: number
+  staleCount: number
+}
+
+/** 按业务域分组的策展运行状态。 */
+export interface DomainRunStatus {
+  domainId: string
+  hasRun: boolean
+  runId: string | null
+  startedAt: string | null
+  finishedAt: string | null
+  status: string | null
+  failureReason: string | null
 }
 
 /** 检索命中的切片。 */

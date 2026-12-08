@@ -64,6 +64,7 @@ class LegacyItemMigrationServiceTest {
         jdbc.execute("""
             CREATE TABLE kb_curation_plan (
                 id VARCHAR(36) PRIMARY KEY, flag_id VARCHAR(36) NOT NULL,
+                domain_id VARCHAR(64) NOT NULL DEFAULT 'default',
                 title VARCHAR(256) NOT NULL, content TEXT NOT NULL,
                 source_id VARCHAR(128), trace_id VARCHAR(36), status VARCHAR(16) NOT NULL,
                 submitted_at TIMESTAMP NOT NULL, written_at TIMESTAMP,
@@ -200,6 +201,33 @@ class LegacyItemMigrationServiceTest {
     }
 
     /**
+     * 非缺省域的条目同样能被迁出 —— 文档标识的派生必须带上域，
+     * 否则「已审核通过」的判据永远匹配不上非缺省域的条目。
+     */
+    @Test
+    @DisplayName("非缺省域的已审核草稿也能被迁出")
+    void reviewedDraftInNonDefaultDomainIsMigrated() {
+        saveFlag("f1", "sales", TOPIC);
+        saveWrittenProposal("p1", "f1");
+        saveDraftItem("i1", KnowledgeDocumentId.of("sales", TOPIC));
+
+        LegacyItemMigrationService.MigrationReport report = migration.migrate(Instant.now());
+
+        assertThat(report.migratedIds()).containsExactly("i1");
+        assertThat(items.findByStatus(ItemStatus.ACTIVE)).hasSize(1);
+    }
+
+    /**
+     * 缺省域的存量条目文档标识不变 —— 回填不产生版本链断裂。
+     */
+    @Test
+    @DisplayName("缺省域的存量条目文档标识保持不变")
+    void defaultDomainDocumentIdIsUnchanged() {
+        assertThat(KnowledgeDocumentId.of(null, TOPIC)).isEqualTo(KnowledgeDocumentId.of(TOPIC));
+        assertThat(KnowledgeDocumentId.of("default", TOPIC)).isEqualTo(KnowledgeDocumentId.of(TOPIC));
+    }
+
+    /**
      * 保存一条待处理标记。
      *
      * @param id          标记标识
@@ -207,6 +235,18 @@ class LegacyItemMigrationServiceTest {
      */
     private void saveFlag(String id, String description) {
         flags.save(KnowledgeFlag.pending(id, "agent-a", null, IssueType.MISSING,
+                description, null, Instant.now()));
+    }
+
+    /**
+     * 保存一条属于指定业务域的待处理标记。
+     *
+     * @param id          标记标识
+     * @param domainId    业务域标识
+     * @param description 标记描述 —— 兼作知识主题
+     */
+    private void saveFlag(String id, String domainId, String description) {
+        flags.save(KnowledgeFlag.pending(id, "agent-a", domainId, null, IssueType.MISSING,
                 description, null, Instant.now()));
     }
 

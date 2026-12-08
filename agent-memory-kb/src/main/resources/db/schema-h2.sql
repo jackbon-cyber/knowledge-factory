@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS kb_curator_run (
     finished_at       TIMESTAMP,
     flags_processed   CLOB,
     knowledge_updated CLOB,
+    -- 本次运行覆盖的业务域（JSON 数组）：一次调度批处理跨域标记
+    domain_ids        CLOB,
     status            VARCHAR(16),
     -- 审核闸门状态：闸门关闭时写入的知识未经人工审核，事后必须可追溯
     approval_gate_enabled BOOLEAN
@@ -78,6 +80,7 @@ CREATE INDEX IF NOT EXISTS idx_kb_run_started ON kb_curator_run (started_at);
 CREATE TABLE IF NOT EXISTS kb_curation_plan (
     id             VARCHAR(36)  PRIMARY KEY,
     flag_id        VARCHAR(36)  NOT NULL,
+    domain_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
     title          VARCHAR(256) NOT NULL,
     content        TEXT         NOT NULL,
     source_id      VARCHAR(128),
@@ -93,6 +96,8 @@ CREATE TABLE IF NOT EXISTS kb_curation_plan (
 CREATE INDEX IF NOT EXISTS idx_kb_plan_status ON kb_curation_plan (status, submitted_at);
 -- 同一标记同时最多一个待审核方案，防止审核队列被重复方案淹没
 CREATE INDEX IF NOT EXISTS idx_kb_plan_flag ON kb_curation_plan (flag_id, status);
+-- 审核队列按域隔离查看
+CREATE INDEX IF NOT EXISTS idx_kb_plan_domain ON kb_curation_plan (domain_id, status, submitted_at);
 
 -- 审核记录：审核动作的只追加事件流，不覆盖不删除
 CREATE TABLE IF NOT EXISTS kb_curation_approval (

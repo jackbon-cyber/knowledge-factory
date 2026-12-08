@@ -49,7 +49,7 @@ class RetrievalControllerTest {
 
     @Test
     void 检索返回命中与耗时() throws Exception {
-        when(retriever.retrieve(anyString(), anyList(), any(), anyInt(), isNull()))
+        when(retriever.retrieve(anyString(), anyList(), any(), anyInt(), isNull(), any()))
             .thenReturn(List.of(
                 new RetrievedChunk("手册.txt#0", "边检周期为每周一次", 0.93,
                     Map.of("file_name", "手册.txt", "sequence", 0)),
@@ -71,7 +71,7 @@ class RetrievalControllerTest {
 
     @Test
     void 等值过滤的取值保持字符串() throws Exception {
-        when(retriever.retrieve(anyString(), anyList(), any(), anyInt(), isNull())).thenReturn(List.of());
+        when(retriever.retrieve(anyString(), anyList(), any(), anyInt(), isNull(), any())).thenReturn(List.of());
 
         mockMvc.perform(post("/api/retrieval/search")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -80,7 +80,7 @@ class RetrievalControllerTest {
             .andExpect(status().isOk());
 
         ArgumentCaptor<List<FilterCondition>> captor = ArgumentCaptor.forClass(List.class);
-        verify(retriever).retrieve(eq("q"), captor.capture(), eq(FilterLogic.AND), eq(5), isNull());
+        verify(retriever).retrieve(eq("q"), captor.capture(), eq(FilterLogic.AND), eq(5), isNull(), any());
 
         FilterCondition condition = captor.getValue().get(0);
         assertThat(condition.field()).isEqualTo("file_name");
@@ -92,7 +92,7 @@ class RetrievalControllerTest {
 
     @Test
     void 范围过滤的取值被解析为数值() throws Exception {
-        when(retriever.retrieve(anyString(), anyList(), any(), anyInt(), isNull())).thenReturn(List.of());
+        when(retriever.retrieve(anyString(), anyList(), any(), anyInt(), isNull(), any())).thenReturn(List.of());
 
         mockMvc.perform(post("/api/retrieval/search")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -101,7 +101,7 @@ class RetrievalControllerTest {
             .andExpect(status().isOk());
 
         ArgumentCaptor<List<FilterCondition>> captor = ArgumentCaptor.forClass(List.class);
-        verify(retriever).retrieve(anyString(), captor.capture(), any(), anyInt(), isNull());
+        verify(retriever).retrieve(anyString(), captor.capture(), any(), anyInt(), isNull(), any());
 
         FilterCondition condition = captor.getValue().get(0);
         assertThat(condition.operator()).isEqualTo("gte");
@@ -141,7 +141,7 @@ class RetrievalControllerTest {
 
     @Test
     void 相似度下限被透传给检索端口() throws Exception {
-        when(retriever.retrieve(anyString(), anyList(), any(), anyInt(), any())).thenReturn(List.of());
+        when(retriever.retrieve(anyString(), anyList(), any(), anyInt(), any(), any())).thenReturn(List.of());
 
         mockMvc.perform(post("/api/retrieval/search")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -149,6 +149,6 @@ class RetrievalControllerTest {
                     + "\"topK\":5,\"scoreThreshold\":0.3}"))
             .andExpect(status().isOk());
 
-        verify(retriever).retrieve(eq("q"), anyList(), any(), eq(5), eq(0.3));
+        verify(retriever).retrieve(eq("q"), anyList(), any(), eq(5), eq(0.3), any());
     }
 }

@@ -1,6 +1,7 @@
 package com.company.bj.agent.memorykb.factory.approval;
 
 import com.company.bj.agent.memorykb.factory.GovernanceJson;
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,9 +31,9 @@ public class JdbcCurationProposalRepository implements CurationProposalRepositor
 
     /** 插入语句。 */
     private static final String INSERT = "INSERT INTO " + TABLE
-            + " (id, flag_id, title, content, source_id, trace_id, status,"
+            + " (id, flag_id, domain_id, title, content, source_id, trace_id, status,"
             + " submitted_at, written_at, failure_reason, related_flag_ids)"
-            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     /** 更新语句 —— 方案状态流转时使用。 */
     private static final String UPDATE = "UPDATE " + TABLE
@@ -46,6 +47,10 @@ public class JdbcCurationProposalRepository implements CurationProposalRepositor
     /** 按状态查询，按提交时间升序。 */
     private static final String SELECT_BY_STATUS = "SELECT * FROM " + TABLE
             + " WHERE status = ? ORDER BY submitted_at ASC LIMIT ?";
+
+    /** 按状态与业务域查询，按提交时间升序。 */
+    private static final String SELECT_BY_STATUS_AND_DOMAIN = "SELECT * FROM " + TABLE
+            + " WHERE status = ? AND domain_id = ? ORDER BY submitted_at ASC LIMIT ?";
 
     /** 按标记查询。 */
     private static final String SELECT_BY_FLAG = "SELECT * FROM " + TABLE
@@ -93,7 +98,7 @@ public class JdbcCurationProposalRepository implements CurationProposalRepositor
                 plan.failureReason(), writeRelatedFlagIds(plan.relatedFlagIds()), plan.id());
         if (updated == 0) {
             jdbc.update(INSERT,
-                    plan.id(), plan.flagId(), plan.title(), plan.content(), plan.sourceId(),
+                    plan.id(), plan.flagId(), plan.domainId(), plan.title(), plan.content(), plan.sourceId(),
                     plan.traceId(), plan.status().name(), Timestamp.from(plan.submittedAt()),
                     plan.writtenAt() == null ? null : Timestamp.from(plan.writtenAt()),
                     plan.failureReason(), writeRelatedFlagIds(plan.relatedFlagIds()));
@@ -148,6 +153,17 @@ public class JdbcCurationProposalRepository implements CurationProposalRepositor
     }
 
     @Override
+    public List<CurationProposal> findByStatusAndDomain(PlanStatus status, int limit,
+            String domainId) {
+        if (domainId == null || domainId.isBlank()) {
+            return findByStatus(status, limit);
+        }
+        String normalized = KnowledgeDomain.normalize(domainId);
+        return jdbc.query(SELECT_BY_STATUS_AND_DOMAIN, this::mapRow,
+                status.name(), normalized, Math.max(0, limit));
+    }
+
+    @Override
     public List<CurationProposal> findByFlagId(String flagId) {
         return jdbc.query(SELECT_BY_FLAG, this::mapRow, flagId);
     }
@@ -170,6 +186,7 @@ public class JdbcCurationProposalRepository implements CurationProposalRepositor
         return new CurationProposal(
                 rs.getString("id"),
                 rs.getString("flag_id"),
+                rs.getString("domain_id"),
                 rs.getString("title"),
                 rs.getString("content"),
                 rs.getString("source_id"),

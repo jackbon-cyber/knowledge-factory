@@ -7,12 +7,14 @@ import com.company.bj.agent.memorykb.factory.approval.ApprovalService;
 import com.company.bj.agent.memorykb.factory.approval.CurationApprovalRepository;
 import com.company.bj.agent.memorykb.factory.approval.CurationProposalRepository;
 import com.company.bj.agent.memorykb.factory.approval.JdbcCurationApprovalRepository;
+import com.company.bj.agent.memorykb.factory.agent.AgentRegistry;
 import com.company.bj.agent.memorykb.factory.approval.JdbcCurationProposalRepository;
 import com.company.bj.agent.memorykb.factory.consistency.ConsistencyAuditor;
 import com.company.bj.agent.memorykb.factory.curator.CuratorService;
 import com.company.bj.agent.memorykb.factory.curator.CurationSynthesisService;
 import com.company.bj.agent.memorykb.factory.curator.KnowledgeWriter;
 import com.company.bj.agent.memorykb.factory.flag.FlagAgingService;
+import com.company.bj.agent.memorykb.factory.observability.MultiDomainGovernanceView;
 import com.company.bj.agent.memorykb.factory.provenance.ProvenanceQueryService;
 import com.company.bj.agent.memorykb.factory.schedule.CurationProperties;
 import com.company.bj.agent.memorykb.factory.schedule.CuratorLockRepository;
@@ -473,5 +475,35 @@ public class KnowledgeFactoryConfiguration {
                 return bean;
             }
         };
+    }
+
+    /**
+     * 提供业务智能体注册表。
+     *
+     * <p><b>注册表是可查询的</b> —— 它回答「现在接了哪些智能体、分别属于哪个域」。
+     * 配置里的一个 {@code domain} 字段能标注单个智能体，
+     * 但回答不了「接了哪些」。
+     *
+     * @return 注册表
+     */
+    @Bean
+    public AgentRegistry agentRegistry() {
+        return new AgentRegistry();
+    }
+
+    /**
+     * 提供多域治理观测服务。
+     *
+     * @param flags         标记仓储
+     * @param agentRegistry 智能体注册表
+     * @param properties    版本治理配置，提供老化阈值
+     * @return 观测服务
+     */
+    @Bean
+    public MultiDomainGovernanceView multiDomainGovernanceView(
+            KnowledgeFlagRepository flags, AgentRegistry agentRegistry,
+            VersionGovernanceProperties properties, CuratorRunRepository runs) {
+        return new MultiDomainGovernanceView(flags, agentRegistry, properties.flagAgingWindow(),
+                runs);
     }
 }

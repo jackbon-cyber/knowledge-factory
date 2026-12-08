@@ -1,6 +1,8 @@
 package com.company.bj.agent.memorykb.factory.curator;
 
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import com.company.bj.agent.memorykb.factory.flag.FlagStatus;
+import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlag;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
 import com.company.bj.agent.memorykb.factory.item.ItemType;
 import com.company.bj.agent.memorykb.factory.item.KnowledgeDocumentId;
@@ -117,6 +119,32 @@ public class KnowledgeWriter {
     public WriteResult writeWithRelatedFlags(List<String> flagIds, String title, String content,
                                              String sourceId, List<SourceRef> sourceRefs,
                                              String topic) {
+        return writeWithRelatedFlags(flagIds, title, content, sourceId, sourceRefs, topic, null);
+    }
+
+    /**
+     * 按信源与正文写入知识库 —— 显式指定业务域。
+     *
+     * <p><b>域标识决定三件事</b>：条目归属哪个域、文档标识怎么派生
+     * （域 + 主题，见 {@link KnowledgeDocumentId}）、切片元数据里写哪个域
+     * （供检索按域过滤）。
+     *
+     * <p><b>域从标记取而不是从参数取</b>：标记是上报时确定归属的，
+     * 信任标记上的域比信任调用方传参更可靠 —— 传参可能漏、可能错，
+     * 而标记是入库时写死的。
+     *
+     * @param flagIds   参与归纳的标记标识
+     * @param title     知识标题
+     * @param content   知识正文
+     * @param sourceId  权威信源标识
+     * @param sourceRefs 溯源引用，可为 {@code null}
+     * @param topic     知识主题，可为 {@code null}（回退到标题）
+     * @param domainId  业务域标识，可为 {@code null}（回退到标记上的域）
+     * @return 写入结果
+     */
+    public WriteResult writeWithRelatedFlags(List<String> flagIds, String title, String content,
+                                             String sourceId, List<SourceRef> sourceRefs,
+                                             String topic, String domainId) {
         if (!provenance.isAuthoritative(sourceId)) {
             log.info("信源 {} 非权威，标记 {} 保持待处理", sourceId, flagIds);
             return WriteResult.rejected("信源 " + sourceId + " 未登记为权威来源，标记保持待处理。");
@@ -126,11 +154,14 @@ public class KnowledgeWriter {
                 ? List.of(provenance.cite(sourceId, title, Instant.now()))
                 : List.copyOf(sourceRefs);
 
+        // 域标识的取用顺序：显式传入 > 标记上的域 > 缺省域。
+        String effectiveDomain = resolveDomain(domainId, flagIds);
+
         // 写入顺序：先关系库（拿到条目 id 与版本），后向量库（正文与向量）。
         // 见阶段一 design.md D2 —— 两套存储的关联靠这个顺序建立。
         Instant now = Instant.now();
-        String documentId = KnowledgeDocumentId.of(topic == null || topic.isBlank()
-                ? title : topic);
+        String documentId = KnowledgeDocumentId.of(effectiveDomain,
+                topic == null || topic.isBlank() ? title : topic);
 
         // 同一主题再次策展 = 新版本替代旧版本。
         // 旧版本必须先转归档，否则「当时在效的是什么」这个问题会同时命中两个版本。
@@ -140,7 +171,7 @@ public class KnowledgeWriter {
         KnowledgeItem item = previous
                 .map(old -> old.revised(refs, now, now))
                 .orElseGet(() -> KnowledgeItem.draft(UUID.randomUUID().toString(), documentId,
-                        ItemType.DOMAIN, title, now, refs, now));
+                        effectiveDomain, ItemType.DOMAIN, title, now, refs, now));
         items.save(item);
         writeVectorContent(documentId, title, content, item);
 
@@ -148,6 +179,32 @@ public class KnowledgeWriter {
             flags.updateStatus(flagId, FlagStatus.RESOLVED);
         }
         return WriteResult.written(item);
+    }
+
+    /**
+     * 解析写入时生效的业务域。
+     *
+     * <p>取用顺序：显式传入 &gt; 参与标记上的域 &gt; 缺省域。
+     * 标记上的域是上报时写死的，比调用方传参可靠 ——
+     * 传参可能漏、可能错。
+     *
+     * @param domainId 显式传入的域标识，可为 {@code null}
+     * @param flagIds  参与标记标识
+     * @return 生效的业务域标识
+     */
+    private String resolveDomain(String domainId, List<String> flagIds) {
+        if (domainId != null && !domainId.isBlank()) {
+            return KnowledgeDomain.normalize(domainId);
+        }
+        if (flagIds != null) {
+            for (String flagId : flagIds) {
+                Optional<KnowledgeFlag> found = flags.findById(flagId);
+                if (found.isPresent()) {
+                    return KnowledgeDomain.normalize(found.get().domainId());
+                }
+            }
+        }
+        return KnowledgeDomain.DEFAULT_DOMAIN_ID;
     }
 
     /**
@@ -202,7 +259,7 @@ public class KnowledgeWriter {
             log.info("知识正文写入端口不可用，条目 {} 的向量正文待补偿写入", item.id());
             return;
         }
-        contentWriter.write(documentId, title, content);
+        contentWriter.write(documentId, title, content, item.domainId());
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.company.bj.agent.memorykb.agent;
 
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import com.company.bj.agent.memorykb.knowledge.FilterCondition;
 import com.company.bj.agent.memorykb.knowledge.FilterLogic;
 import com.company.bj.agent.memorykb.knowledge.KnowledgeRetriever;
@@ -51,15 +52,33 @@ public class KnowledgeSearchTool {
     /** 元数据过滤字段：文档标识。 */
     private static final String METADATA_DOCUMENT_ID = "document_id";
 
+    /** 业务域标识 —— 装配时确定，来自智能体的注册信息。 */
+    private final String domainId;
+
     private final KnowledgeRetriever retriever;
 
     /**
-     * 构造知识库检索工具。
+     * 构造知识库检索工具 —— 不按业务域过滤。
      *
      * @param retriever 平台检索端口
      */
     public KnowledgeSearchTool(KnowledgeRetriever retriever) {
+        this(retriever, null);
+    }
+
+    /**
+     * 构造知识库检索工具 —— 指定业务域。
+     *
+     * <p><b>业务智能体的检索必须限定在自己的域里</b>：多个业务域共用一个知识库时，
+     * 不带域的检索会把别域的口径喂给本域的智能体 ——
+     * 那不是「检索不准」，是**把别域的结论当成本域的依据**。
+     *
+     * @param retriever 平台检索端口
+     * @param domainId  业务域标识；为 {@code null} 或空白时不按域过滤
+     */
+    public KnowledgeSearchTool(KnowledgeRetriever retriever, String domainId) {
         this.retriever = retriever;
+        this.domainId = KnowledgeDomain.normalize(domainId);
     }
 
     /**
@@ -98,7 +117,8 @@ public class KnowledgeSearchTool {
             buildFilters(fileName, documentId),
             FilterLogic.AND,
             resolveLimit(limit),
-            null);
+            null,
+            domainId);
 
         collectCitations(context, hits);
         return formatHits(hits);

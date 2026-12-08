@@ -1,6 +1,7 @@
 package com.company.bj.agent.memorykb.factory.flag;
 
 import com.company.bj.agent.memorykb.agent.AgentContextKeys;
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import com.company.bj.agent.memorykb.factory.trace.AgentTraceCollector;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.tool.Tool;
@@ -37,8 +38,11 @@ public class ReportKnowledgeGapTool {
     private static final String ACCEPTED = "缺口已记录，后台策展会处理它。请继续完成任务，"
             + "并在最终回答中提示该部分需核实。";
 
-    /** 上报方标识 —— 阶段一只有一个业务智能体。 */
+    /** 上报方标识 —— 来自智能体的注册信息，不是配置里的智能体名。 */
     private final String agentId;
+
+    /** 业务域标识 —— 来自智能体的注册信息。 */
+    private final String domainId;
 
     /** 标记仓储。 */
     private final KnowledgeFlagRepository repository;
@@ -50,7 +54,25 @@ public class ReportKnowledgeGapTool {
      * @param repository 标记仓储
      */
     public ReportKnowledgeGapTool(String agentId, KnowledgeFlagRepository repository) {
+        this(agentId, null, repository);
+    }
+
+    /**
+     * 构造上报工具 —— 指定业务域。
+     *
+     * <p><b>上报方标识与域标识都来自注册信息</b>：这两个值回答
+     * 「这条缺口是谁报的、属于哪个域」。若从配置里的智能体名反推，
+     * 两个接入方会共用同一个上报方标识 ——
+     * 而「谁的缺口」恰恰是判断「该不该进共享库」的唯一依据。
+     *
+     * @param agentId    上报方标识
+     * @param domainId   业务域标识；为 {@code null} 或空白时归入缺省域
+     * @param repository 标记仓储
+     */
+    public ReportKnowledgeGapTool(String agentId, String domainId,
+                                  KnowledgeFlagRepository repository) {
         this.agentId = agentId;
+        this.domainId = KnowledgeDomain.normalize(domainId);
         this.repository = repository;
     }
 
@@ -91,7 +113,7 @@ public class ReportKnowledgeGapTool {
         String traceId = currentTraceId(context);
         try {
             KnowledgeFlag flag = KnowledgeFlag.pending(
-                    UUID.randomUUID().toString(), agentId, traceId, type,
+                    UUID.randomUUID().toString(), agentId, domainId, traceId, type,
                     description.trim(), suggestion, Instant.now());
             repository.save(flag);
             recordToolCall(context, description);

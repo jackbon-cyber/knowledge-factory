@@ -1,6 +1,7 @@
 package com.company.bj.agent.memorykb.agent;
 
 import com.company.bj.agent.memorykb.config.AgentProperties;
+import com.company.bj.agent.memorykb.factory.agent.AgentRegistration;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
 import com.company.bj.agent.memorykb.factory.flag.ReportKnowledgeGapTool;
 import com.company.bj.agent.memorykb.knowledge.KnowledgeRetriever;
@@ -87,11 +88,34 @@ public class AgentFactory {
      * @return 装配好的智能体
      */
     public ReActAgent create() {
+        return create(AgentRegistration.unregistered(props.getName()));
+    }
+
+    /**
+     * 按注册信息装配一个 {@link ReActAgent}。
+     *
+     * <p><b>上报方标识与业务域都来自注册信息</b>：这两个值回答
+     * 「这条缺口是谁报的、属于哪个域」。若从配置里的智能体名反推，
+     * 两个接入方会共用同一个上报方标识 ——
+     * 而「谁的缺口」恰恰是判断「该不该进共享库」的唯一依据。
+     *
+     * <p><b>检索工具带域</b>：业务智能体的知识检索必须限定在自己的域里 ——
+     * 否则会把别域的口径喂给本域的智能体。
+     *
+     * @param registration 注册信息
+     * @return 装配好的智能体
+     */
+    public ReActAgent create(AgentRegistration registration) {
+        AgentRegistration effective = registration == null
+                ? AgentRegistration.unregistered(props.getName())
+                : registration;
+
         Toolkit toolkit = new Toolkit();
-        toolkit.registerTool(new KnowledgeSearchTool(retriever));
+        toolkit.registerTool(new KnowledgeSearchTool(retriever, effective.domainId()));
         toolkit.registerTool(new LongTermMemoryTool(longTermStore, resolver));
         if (flagRepository != null) {
-            toolkit.registerTool(new ReportKnowledgeGapTool(props.getName(), flagRepository));
+            toolkit.registerTool(new ReportKnowledgeGapTool(
+                    effective.reporterId(), effective.domainId(), flagRepository));
         }
 
         return ReActAgent.builder()

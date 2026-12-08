@@ -81,6 +81,7 @@ class CurationApprovalControllerTest {
         jdbc.execute("""
             CREATE TABLE kb_curation_plan (
                 id VARCHAR(36) PRIMARY KEY, flag_id VARCHAR(36) NOT NULL,
+                domain_id VARCHAR(64) NOT NULL DEFAULT 'default',
                 title VARCHAR(256) NOT NULL, content TEXT NOT NULL,
                 source_id VARCHAR(128), trace_id VARCHAR(36), status VARCHAR(16) NOT NULL,
                 submitted_at TIMESTAMP NOT NULL, written_at TIMESTAMP,

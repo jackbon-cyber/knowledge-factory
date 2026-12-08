@@ -138,6 +138,69 @@ npm run dev
 
 ---
 
+## 4.1 多业务域接入
+
+知识工厂支持多个业务域共用一套物理存储。域是**软边界** ——
+靠应用层保证隔离，接入一个域不需要新增部署。
+
+### 域的语义
+
+| 概念 | 含义 |
+|---|---|
+| **白名单式过滤** | 指定了域就只返回该域的知识；**不指定域即不按域过滤**（返回全部）。这是刻意选的语义 —— 排除式会让「忘记传域参数」的调用方沉默地看到所有域的知识 |
+| **缺省域不是公共域** | `default` 是「没分域」的那一档，有自己的规范体系。它**不会**吸收其他域的数据，也不会被其他域检索到 |
+| **域不跨条目归纳** | 同名主题跨域出现时不合并、不各自产出 —— 记为待人工裁决的冲突 |
+
+### 接入步骤
+
+**1. 登记业务智能体** —— 上报方标识与业务域的绑定关系。
+
+```java
+AgentRegistry registry = new AgentRegistry();
+registry.register(new AgentRegistration("sales-agent", "sales", "销售助手"));
+registry.register(new AgentRegistration("finance-agent", "finance", "财务助手"));
+```
+
+未登记的智能体自动落到缺省域，上报方标识回落为智能体名 —— 单域部署的行为与引入注册表之前完全一致。
+
+**2. 上报缺口时带上域标识** —— 域标识由上报方从注册信息取。
+
+```java
+AgentRegistration registration = registry.resolve(reporterId, agentName);
+// registration.domainId() 即为上报方所属的业务域
+```
+
+**3. 检索时按域过滤**（可选）。
+
+```http
+POST /api/retrieval/search
+{"query":"营收口径","filters":[],"logic":"AND","topK":10,"domainId":"sales"}
+```
+
+### 治理观测
+
+```http
+GET /api/governance/domains/backlog
+GET /api/governance/domains/runs/status?domainId=sales
+GET /api/curation/approval/queue?domainId=sales
+```
+
+- `/domains/backlog` —— 各域的缺口积压（待处理数 + 其中已超时数）。**无积压的域也会出现**，
+  否则「有没有域被漏掉了」无从判断。
+- `/domains/runs/status` —— 该域最近一次策展的运行状态。**「从未策展过」是可区分的**
+  （`hasRun=false` + `failureReason="尚无运行记录"`）——
+  「跑了但没产出」与「压根没被调度」要采取的行动完全不同。
+- `/curation/approval/queue` —— 只看某个域的待审核方案。不同域的方案规范不同，
+  混在一起审核者无从下手。
+
+### 存量数据
+
+存量条目的域标识由列默认值 `domain_id VARCHAR(64) NOT NULL DEFAULT 'default'` 兜底，
+**不需要逐条改写**。缺省域下 `KnowledgeDocumentId` 的派生结果与阶段三一致
+（不引入域前缀），因此存量条目的文档标识**不变** —— 回填不产生版本链断裂。
+
+---
+
 ## 5. 构建与测试
 
 ```powershell

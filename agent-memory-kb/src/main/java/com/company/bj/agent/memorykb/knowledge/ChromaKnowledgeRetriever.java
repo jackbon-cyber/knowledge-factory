@@ -43,6 +43,20 @@ public class ChromaKnowledgeRetriever implements TimedKnowledgeRetriever {
     /** 检索时需要回传的字段：正文、元数据与距离。 */
     private static final List<String> INCLUDE_FIELDS = List.of("documents", "metadatas", "distances");
 
+    /**
+     * 切片元数据里的业务域字段名。
+     *
+     * <p><b>域标识为什么进元数据</b>（与 ADR D2 的治理元数据边界）：
+     * D2 说的是「版本、生效时间、状态这些<b>治理元数据</b>不进向量库 metadata」，
+     * 因为它们回答的是「当时生效的是什么」，由关系库侧判定即可。
+     *
+     * <p>域标识回答的是「<b>谁有权看</b>」—— 它必须在<b>检索期</b>可用，
+     * 否则只能「先取 topK 再剔除」，被剔除的命中占用 topK 名额，
+     * 表现是「明明有本域内容却返回了别域内容且数量不足」。
+     * 阶段三的治理过滤已经踩过这个坑，域过滤不能再犯一次。
+     */
+    public static final String METADATA_DOMAIN_ID = "domain_id";
+
     private final ChromaClient chroma;
     private final EmbeddingService embeddings;
     private final ChromaProperties props;
@@ -90,8 +104,20 @@ public class ChromaKnowledgeRetriever implements TimedKnowledgeRetriever {
     }
 
     @Override
+    public List<RetrievedChunk> retrieve(String query, List<FilterCondition> filters,
+        FilterLogic logic, int topK, Double scoreThreshold, String domainId) {
+        return retrieveTimed(query, filters, logic, topK, scoreThreshold, domainId).chunks();
+    }
+
+    @Override
     public TimedRetrieval retrieveTimed(String query, List<FilterCondition> filters,
         FilterLogic logic, int topK, Double scoreThreshold) {
+        return retrieveTimed(query, filters, logic, topK, scoreThreshold, null);
+    }
+
+    @Override
+    public TimedRetrieval retrieveTimed(String query, List<FilterCondition> filters,
+        FilterLogic logic, int topK, Double scoreThreshold, String domainId) {
         // 分段计时的意义在于归因：把「远程嵌入往返」与「本地向量查询」分开，
         // 才能在 P95 超标时判断瓶颈究竟在哪一段。
         // 两段都必须真实计时 —— 合成一个数字只会得到「172ms」这种无法行动的结论。
@@ -100,7 +126,7 @@ public class ChromaKnowledgeRetriever implements TimedKnowledgeRetriever {
         double embeddingMs = elapsedMillis(embeddingStart);
 
         String collectionId = resolveCollectionId();
-        Map<String, Object> where = buildWhere(filters, logic);
+        Map<String, Object> where = buildWhere(filters, logic, domainId);
 
         long searchStart = System.nanoTime();
         ChromaQueryResult result = chroma.query(collectionId, queryVector, topK, where, INCLUDE_FIELDS);
@@ -134,19 +160,62 @@ public class ChromaKnowledgeRetriever implements TimedKnowledgeRetriever {
      * @throws IllegalArgumentException 条件本身非法（操作符不支持、取值无法解析）时抛出
      */
     private Map<String, Object> buildWhere(List<FilterCondition> filters, FilterLogic logic) {
-        if (filters == null || filters.isEmpty()) {
-            return null;
+        return buildWhere(filters, logic, null);
+    }
+
+    /**
+     * 把过滤条件翻译成 Chroma 的 {@code where} 表达式。
+     *
+     * <p><b>域过滤必须下推到向量库</b>，不能在检索后剔除。
+     * 若先取 topK 再按域剔除，被剔除的命中会<b>占用 topK 名额</b> ——
+     * 表现是「明明有本域的内容，却返回了别域的内容且数量不足」。
+     * 阶段三的治理过滤已经踩过这个坑（见 {@code KnowledgeVisibility}），
+     * 域过滤不能再犯一次。
+     *
+     * <p><b>域条件与用户条件用 AND 组合</b>：用户条件是「在结果里再筛」，
+     * 域条件是「只在这个域里找」，两者是交集关系。
+     *
+     * @param filters  过滤条件列表
+     * @param logic    多条件的组合逻辑
+     * @param domainId 业务域标识；为 {@code null} 或空白时不加域条件
+     * @return where 表达式，无条件时为 {@code null}
+     * @throws IllegalArgumentException 条件本身非法（操作符不支持、取值无法解析）时抛出
+     */
+    private Map<String, Object> buildWhere(List<FilterCondition> filters, FilterLogic logic,
+                                           String domainId) {
+        List<FilterCondition> effectiveFilters = filters == null ? List.of() : filters;
+        boolean hasDomain = domainId != null && !domainId.isBlank();
+
+        if (!hasDomain) {
+            if (effectiveFilters.isEmpty()) {
+                return null;
+            }
+            if (effectiveFilters.size() == 1) {
+                return effectiveFilters.get(0).toWhere();
+            }
+            FilterLogic effectiveLogic = logic == null ? FilterLogic.AND : logic;
+            List<Map<String, Object>> conditions = new ArrayList<>(effectiveFilters.size());
+            for (FilterCondition condition : effectiveFilters) {
+                conditions.add(condition.toWhere());
+            }
+            Map<String, Object> where = new LinkedHashMap<>(1);
+            where.put(effectiveLogic.whereKey(), conditions);
+            return where;
         }
-        if (filters.size() == 1) {
-            return filters.get(0).toWhere();
-        }
-        FilterLogic effectiveLogic = logic == null ? FilterLogic.AND : logic;
-        List<Map<String, Object>> conditions = new ArrayList<>(filters.size());
-        for (FilterCondition condition : filters) {
+
+        // 有域条件时，与用户条件用 AND 组合 —— 两者是交集关系。
+        // 只有域条件时直接下发该条件，不套 $and —— 单条件的 $and 是冗余结构。
+        List<Map<String, Object>> conditions = new ArrayList<>(effectiveFilters.size() + 1);
+        conditions.add(new FilterCondition(METADATA_DOMAIN_ID, FilterCondition.OPERATOR_EQ,
+                domainId.trim()).toWhere());
+        for (FilterCondition condition : effectiveFilters) {
             conditions.add(condition.toWhere());
         }
+        if (conditions.size() == 1) {
+            return conditions.get(0);
+        }
         Map<String, Object> where = new LinkedHashMap<>(1);
-        where.put(effectiveLogic.whereKey(), conditions);
+        where.put(FilterLogic.AND.whereKey(), conditions);
         return where;
     }
 

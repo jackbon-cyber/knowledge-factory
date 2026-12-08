@@ -34,6 +34,25 @@ public interface TimedKnowledgeRetriever extends KnowledgeRetriever {
         FilterLogic logic, int topK, Double scoreThreshold);
 
     /**
+     * 检索并返回分段耗时，同时按业务域过滤。
+     *
+     * <p>域过滤的语义是白名单式的：指定了业务域就只给这个域的命中；
+     * 未指定业务域时不按域过滤。
+     *
+     * @param query          查询文本
+     * @param filters        元数据过滤条件，无过滤时传空列表
+     * @param logic          多条件的组合逻辑
+     * @param topK           返回条数上限
+     * @param scoreThreshold 相似度下限，为 {@code null} 时不施加下限
+     * @param domainId       业务域标识；为 {@code null} 或空白时不按域过滤
+     * @return 带分段耗时的检索结果
+     */
+    default TimedRetrieval retrieveTimed(String query, List<FilterCondition> filters,
+            FilterLogic logic, int topK, Double scoreThreshold, String domainId) {
+        return retrieveTimed(query, filters, logic, topK, scoreThreshold);
+    }
+
+    /**
      * 一次检索的结果与分段耗时。
      *
      * @param chunks  命中的切片列表

@@ -81,7 +81,7 @@ class CuratorSourceMatchingTest {
             CREATE TABLE kb_curator_run (
                 id VARCHAR(36) PRIMARY KEY, started_at TIMESTAMP NOT NULL,
                 finished_at TIMESTAMP, flags_processed CLOB, knowledge_updated CLOB,
-                status VARCHAR(16), approval_gate_enabled BOOLEAN)""");
+                domain_ids CLOB, status VARCHAR(16), approval_gate_enabled BOOLEAN)""");
         flags = new JdbcKnowledgeFlagRepository(dataSource);
         items = new JdbcKnowledgeItemRepository(dataSource,
                 com.company.bj.agent.memorykb.factory.GovernanceJson.newMapper());

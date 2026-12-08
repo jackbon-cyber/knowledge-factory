@@ -2,10 +2,13 @@
 import { ref } from 'vue'
 import ChatPanel from '../components/ChatPanel.vue'
 import DocumentUpload from '../components/DocumentUpload.vue'
+import DomainGovernanceView from '../components/DomainGovernanceView.vue'
+import DomainSwitch from '../components/DomainSwitch.vue'
 import FilterBuilder from '../components/FilterBuilder.vue'
 import HitList from '../components/HitList.vue'
 import KnowledgeList from '../components/KnowledgeList.vue'
 import SearchPanel from '../components/SearchPanel.vue'
+import { DEFAULT_DOMAIN_ID } from '../api/types'
 import type { FilterCondition, FilterLogic, RetrievedChunk } from '../api/types'
 
 /**
@@ -20,6 +23,14 @@ const filters = ref<FilterCondition[]>([])
 
 /** 条件组合逻辑。 */
 const logic = ref<FilterLogic>('AND')
+
+/**
+ * 当前业务域。
+ *
+ * <p><b>默认缺省域</b>：缺省域是「没分域」的那一档，不是「全部」。
+ * 想看全部必须显式清空域过滤 —— 否则使用者会误以为「切到缺省域 = 看全部」。
+ */
+const domainId = ref<string>(DEFAULT_DOMAIN_ID)
 
 /** 文档列表组件的实例，用于在上传后刷新。 */
 const knowledgeList = ref<InstanceType<typeof KnowledgeList> | null>(null)
@@ -41,6 +52,22 @@ const tookMs = ref<number | null>(null)
 function onFiltersChanged(next: FilterCondition[], nextLogic: FilterLogic): void {
   filters.value = next
   logic.value = nextLogic
+  clearHits()
+}
+
+/**
+ * 切换业务域后清空上一次的命中。
+ *
+ * <p><b>域变了，旧命中就不再代表当前视图</b> ——
+ * 挂着上一域的结果会让人以为新域下也有这些命中。
+ */
+function onDomainChanged(next: string): void {
+  domainId.value = next
+  clearHits()
+}
+
+/** 清空命中与检索状态。 */
+function clearHits(): void {
   hits.value = []
   searched.value = false
   tookMs.value = null
@@ -66,6 +93,7 @@ function onSearchFailed(): void {
     <div class="view-head">
       <h2 class="view-title">知识库</h2>
       <p class="view-note">上传文档 → 元数据过滤 → 在线检索 → 智能体问答</p>
+      <DomainSwitch :domain-id="domainId" @change="onDomainChanged" />
       <p v-if="tookMs !== null" class="view-latency mono">服务端耗时 {{ tookMs }} ms</p>
     </div>
 
@@ -80,10 +108,12 @@ function onSearchFailed(): void {
         <SearchPanel
           :filters="filters"
           :logic="logic"
+          :domain-id="domainId"
           @result="onSearchResult"
           @failed="onSearchFailed"
         />
         <HitList :hits="hits" :searched="searched" />
+        <DomainGovernanceView />
       </div>
 
       <div class="column">

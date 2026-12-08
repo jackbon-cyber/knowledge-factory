@@ -29,4 +29,28 @@ public interface KnowledgeRetriever {
      */
     List<RetrievedChunk> retrieve(String query, List<FilterCondition> filters,
         FilterLogic logic, int topK, Double scoreThreshold);
+
+    /**
+     * 按业务域过滤检索知识库。
+     *
+     * <p><b>域过滤的语义是白名单式的</b>：指定了业务域就只给这个域的命中；
+     * <b>未指定业务域时保留既有行为</b>（不按域过滤）。
+     *
+     * <p>为什么不是「默认给全部，除非特别排除」：那样的话，
+     * 多域部署下忘记传域参数的调用方会看到所有域的知识 ——
+     * 而那正是最需要防的场景。白名单式让「忘记传域」表现为
+     * 一个显式的选择，而不是静默的数据泄漏。
+     *
+     * @param query          查询文本
+     * @param filters        元数据过滤条件，无过滤时传空列表
+     * @param logic          多条件的组合逻辑
+     * @param topK           返回条数上限
+     * @param scoreThreshold 相似度下限，为 {@code null} 时不施加下限
+     * @param domainId       业务域标识；为 {@code null} 或空白时不按域过滤
+     * @return 命中列表，按相似度<b>降序</b>排列
+     */
+    default List<RetrievedChunk> retrieve(String query, List<FilterCondition> filters,
+            FilterLogic logic, int topK, Double scoreThreshold, String domainId) {
+        return retrieve(query, filters, logic, topK, scoreThreshold);
+    }
 }

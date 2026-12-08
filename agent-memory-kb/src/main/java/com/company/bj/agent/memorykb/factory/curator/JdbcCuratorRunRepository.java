@@ -26,14 +26,14 @@ public class JdbcCuratorRunRepository implements CuratorRunRepository {
 
     /** 插入语句。 */
     private static final String INSERT = "INSERT INTO " + TABLE
-            + " (id, started_at, finished_at, flags_processed, knowledge_updated, status,"
-            + " approval_gate_enabled)"
-            + " VALUES (?, ?, ?, ?, ?, ?, ?)";
+            + " (id, started_at, finished_at, flags_processed, knowledge_updated, domain_ids,"
+            + " status, approval_gate_enabled)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
 
     /** 更新语句 —— 同一次运行的开始与结束两次落库，用 upsert 语义。 */
     private static final String UPDATE = "UPDATE " + TABLE
-            + " SET finished_at = ?, flags_processed = ?, knowledge_updated = ?, status = ?,"
-            + " approval_gate_enabled = ?"
+            + " SET finished_at = ?, flags_processed = ?, knowledge_updated = ?, domain_ids = ?,"
+            + " status = ?, approval_gate_enabled = ?"
             + " WHERE id = ?";
 
     /** 按标识查询。 */
@@ -68,6 +68,7 @@ public class JdbcCuratorRunRepository implements CuratorRunRepository {
                 run.finishedAt() == null ? null : Timestamp.from(run.finishedAt()),
                 writeList(run.flagsProcessed()),
                 writeList(run.knowledgeUpdated()),
+                writeList(run.domainIds()),
                 run.status() == null ? null : run.status().name(),
                 run.approvalGateEnabled() == null ? null : run.approvalGateEnabled(),
                 run.id());
@@ -78,6 +79,7 @@ public class JdbcCuratorRunRepository implements CuratorRunRepository {
                     run.finishedAt() == null ? null : Timestamp.from(run.finishedAt()),
                     writeList(run.flagsProcessed()),
                     writeList(run.knowledgeUpdated()),
+                    writeList(run.domainIds()),
                     run.status() == null ? null : run.status().name(),
                     run.approvalGateEnabled() == null ? null : run.approvalGateEnabled());
         }
@@ -148,6 +150,7 @@ public class JdbcCuratorRunRepository implements CuratorRunRepository {
                 finished == null ? null : finished.toInstant(),
                 readList(rs.getString("flags_processed")),
                 readList(rs.getString("knowledge_updated")),
+                readList(rs.getString("domain_ids")),
                 status == null ? null : CuratorRun.RunStatus.valueOf(status),
                 gateState);
     }

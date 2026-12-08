@@ -15,11 +15,13 @@ import java.util.List;
  * @param finishedAt       结束时间，可为 {@code null}（未结束时）
  * @param flagsProcessed   处理了哪些标记
  * @param knowledgeUpdated 更新了哪些知识
+ * @param domainIds        本次运行覆盖的业务域 —— 一次运行可跨多个域
  * @param status           运行状态
  * @param approvalGateEnabled 本次运行时审核闸门是否开启
  */
 public record CuratorRun(String id, Instant startedAt, Instant finishedAt,
                          List<String> flagsProcessed, List<String> knowledgeUpdated,
+                         List<String> domainIds,
                          RunStatus status, Boolean approvalGateEnabled) {
 
     /**
@@ -43,7 +45,26 @@ public record CuratorRun(String id, Instant startedAt, Instant finishedAt,
      * @return 运行记录，状态为空
      */
     public static CuratorRun started(String id, Instant startedAt, Boolean approvalGateEnabled) {
-        return new CuratorRun(id, startedAt, null, List.of(), List.of(), null, approvalGateEnabled);
+        return started(id, startedAt, approvalGateEnabled, List.of());
+    }
+
+    /**
+     * 构造一条进行中的运行记录 —— 显式指定本次运行覆盖的业务域。
+     *
+     * <p><b>为什么运行记录要带域</b>：一次调度批处理跨域标记，
+     * 所以「运行」本身不属于某个域；但「这次运行有没有照顾到某个域」
+     * 必须可回答 —— 否则某个域的策展长期没跑，无人知晓。
+     *
+     * @param id        运行标识
+     * @param startedAt 开始时间
+     * @param approvalGateEnabled 本次运行时审核闸门是否开启
+     * @param domainIds 本次运行覆盖的业务域
+     * @return 运行记录，状态为空
+     */
+    public static CuratorRun started(String id, Instant startedAt, Boolean approvalGateEnabled,
+                                     List<String> domainIds) {
+        return new CuratorRun(id, startedAt, null, List.of(), List.of(),
+                domainIds == null ? List.of() : List.copyOf(domainIds), null, approvalGateEnabled);
     }
 
     /**
@@ -60,7 +81,7 @@ public record CuratorRun(String id, Instant startedAt, Instant finishedAt,
         return new CuratorRun(id, startedAt, finishedAt,
                 flags == null ? List.of() : List.copyOf(flags),
                 knowledge == null ? List.of() : List.copyOf(knowledge),
-                runStatus, approvalGateEnabled);
+                domainIds, runStatus, approvalGateEnabled);
     }
 
     /**

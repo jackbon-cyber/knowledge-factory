@@ -25,4 +25,19 @@ public interface KnowledgeContentWriter {
      * @param content    正文
      */
     void write(String documentId, String title, String content);
+
+    /**
+     * 写入一条知识正文 —— 指定业务域。
+     *
+     * <p><b>域标识要进切片元数据</b>：检索按域过滤时，条件必须能下推到向量库，
+     * 否则只能「先取 topK 再剔除」，被剔除的命中会占用 topK 名额。
+     *
+     * @param documentId 文档标识，与治理库里的条目关联
+     * @param title      标题
+     * @param content    正文
+     * @param domainId   业务域标识，空白时按缺省域处理
+     */
+    default void write(String documentId, String title, String content, String domainId) {
+        write(documentId, title, content);
+    }
 }

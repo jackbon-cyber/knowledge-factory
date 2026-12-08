@@ -109,4 +109,41 @@ describe('SearchPanel', () => {
     expect(fetchMock).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('请输入查询内容')
   })
+
+  it('指定业务域时把域标识提交给后端', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      jsonResponse({ hits: [], tookMs: 5, total: 0 }),
+    )
+
+    const wrapper = mount(SearchPanel, {
+      props: { filters: [], logic: 'AND', domainId: 'sales' },
+    })
+    await wrapper.get('input[aria-label="检索查询"]').setValue('q')
+    await wrapper.get('button.btn-primary').trigger('click')
+
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled()
+    })
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as { domainId?: string }
+    expect(body.domainId).toBe('sales')
+  })
+
+  it('未指定业务域时不提交域字段', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      jsonResponse({ hits: [], tookMs: 5, total: 0 }),
+    )
+
+    const wrapper = mount(SearchPanel, { props: { filters: [], logic: 'AND' } })
+    await wrapper.get('input[aria-label="检索查询"]').setValue('q')
+    await wrapper.get('button.btn-primary').trigger('click')
+
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled()
+    })
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as { domainId?: string }
+    // 不传即不按域过滤 —— 与后端的白名单式语义一致
+    expect(body.domainId).toBeUndefined()
+  })
 })

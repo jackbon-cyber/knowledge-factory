@@ -8,6 +8,7 @@ import java.util.List;
  *
  * @param proposalId 方案标识
  * @param flagId     关联的缺口标记标识
+ * @param domainId   所属业务域标识 —— 审核者据此判断该按谁的规范审
  * @param title      方案标题
  * @param content    方案正文
  * @param sourceId   引用的权威信源标识
@@ -19,6 +20,7 @@ import java.util.List;
 public record ApprovalView(
     String proposalId,
     String flagId,
+    String domainId,
     String title,
     String content,
     String sourceId,

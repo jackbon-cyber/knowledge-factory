@@ -2,6 +2,7 @@ package com.company.bj.agent.memorykb.factory.approval;
 
 import com.company.bj.agent.memorykb.factory.curator.KnowledgeWriter;
 import com.company.bj.agent.memorykb.factory.flag.FlagStatus;
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlag;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
 import com.company.bj.agent.memorykb.factory.item.KnowledgeItem;
@@ -100,6 +101,25 @@ public class ApprovalService {
      */
     public String submitWithRelatedFlags(List<String> flagIds, String title, String content,
             String sourceId, String traceId) {
+        return submitWithRelatedFlags(flagIds, title, content, sourceId, traceId, null);
+    }
+
+    /**
+     * 提交一条待审核的修复方案 —— 显式指定业务域。
+     *
+     * <p><b>域从参与标记上取</b>：标记是上报时确定归属的，比调用方传参可靠 ——
+     * 传参可能漏、可能错，而标记上的域是入库时写死的。
+     *
+     * @param flagIds  参与归纳的标记标识
+     * @param title    方案标题
+     * @param content  方案正文
+     * @param sourceId 引用的权威信源标识，可为空
+     * @param traceId  引用的运行轨迹标识，可为空
+     * @param domainId 所属业务域标识，可为 {@code null}（从标记上取）
+     * @return 提交结果说明
+     */
+    public String submitWithRelatedFlags(List<String> flagIds, String title, String content,
+            String sourceId, String traceId, String domainId) {
         if (flagIds == null || flagIds.isEmpty()) {
             return "提交被拒绝：关联标记标识不能为空。";
         }
@@ -109,16 +129,25 @@ public class ApprovalService {
         if (title == null || title.isBlank() || content == null || content.isBlank()) {
             return "提交被拒绝：方案标题与正文不能为空。";
         }
-        if (flags.findById(primaryFlagId).isEmpty()) {
+        Optional<KnowledgeFlag> primaryFlag = flags.findById(primaryFlagId);
+        if (primaryFlag.isEmpty()) {
             return "提交被拒绝：标记不存在 " + primaryFlagId + "。";
         }
         if (hasOpenProposal(primaryFlagId)) {
             return "标记 " + primaryFlagId + " 已有待审核的方案，本次不重复排队。";
         }
 
+        // 域标识以标记为准 —— 标记是上报时确定归属的，比调用方传参可靠。
+        // 只有当标记本身落在缺省域（说明上报时没明确分域）时，
+        // 才让调用方传参补位；否则调用方传错域会把知识写到别的域去。
+        String flagDomain = KnowledgeDomain.normalize(primaryFlag.get().domainId());
+        String effectiveDomain = KnowledgeDomain.isDefault(flagDomain)
+                ? KnowledgeDomain.normalize(domainId)
+                : flagDomain;
+
         CurationProposal proposal = CurationProposal.pendingReview(
-                UUID.randomUUID().toString(), primaryFlagId, title, content, sourceId, traceId,
-                Instant.now(), flagIds);
+                UUID.randomUUID().toString(), primaryFlagId, effectiveDomain,
+                title, content, sourceId, traceId, Instant.now(), flagIds);
         proposals.save(proposal);
 
         if (!gateEnabled) {
@@ -218,6 +247,24 @@ public class ApprovalService {
     }
 
     /**
+     * 查询待审核的方案队列 —— 按业务域隔离。
+     *
+     * <p><b>审核者可以只审某个域</b>：不同业务域的方案规范不同，
+     * 混在一起审核者无从下手。
+     *
+     * <p><b>但「漏审」必须能被看见</b>：按域过滤会让没被看的域的方案一直躺着，
+     * 所以「某域的待审数量」必须能被观测 ——
+     * 否则「漏审」就变成了「看不见」（见 MultiDomainGovernanceView）。
+     *
+     * @param limit    返回条数上限
+     * @param domainId 业务域标识；为 {@code null} 或空白时返回全部域
+     * @return 待审核方案列表
+     */
+    public List<CurationProposal> pendingQueue(int limit, String domainId) {
+        return proposals.findByStatusAndDomain(PlanStatus.PENDING_REVIEW, limit, domainId);
+    }
+
+    /**
      * 按标记标识反查方案。
      *
      * @param flagId 标记标识
@@ -283,7 +330,8 @@ public class ApprovalService {
         try {
             KnowledgeWriter.WriteResult result = writer.writeWithRelatedFlags(
                     proposal.relatedFlagIds(), proposal.title(),
-                    proposal.content(), sourceId, null, resolveTopic(proposal));
+                    proposal.content(), sourceId, null, resolveTopic(proposal),
+                    proposal.domainId());
             if (result.succeeded()) {
                 proposals.save(proposal.markWritten(Instant.now()));
                 // 批准 = 确认可用 —— 条目在这一刻从草稿转为生效，

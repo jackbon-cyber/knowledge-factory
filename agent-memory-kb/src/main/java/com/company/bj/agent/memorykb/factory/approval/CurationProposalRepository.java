@@ -39,6 +39,32 @@ public interface CurationProposalRepository {
     List<CurationProposal> findByStatus(PlanStatus status, int limit);
 
     /**
+     * 查询处于指定状态且属于指定业务域的方案，按提交时间升序排列。
+     *
+     * <p><b>审核队列按域隔离</b>：不同业务域的方案规范不同，
+     * 混在一起审核者无从下手 —— 他不知道该按谁的规范审。
+     *
+     * <p><b>默认实现退化为「取全部再过滤」</b>：存量实现与测试替身
+     * 不必立刻跟上 —— 它们仍能工作，只是效率低一些。
+     *
+     * @param status   方案状态
+     * @param limit    返回条数上限
+     * @param domainId 业务域标识；为 {@code null} 或空白时不按域过滤
+     * @return 方案列表
+     */
+    default List<CurationProposal> findByStatusAndDomain(PlanStatus status, int limit,
+            String domainId) {
+        if (domainId == null || domainId.isBlank()) {
+            return findByStatus(status, limit);
+        }
+        String normalized = com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain
+                .normalize(domainId);
+        return findByStatus(status, limit).stream()
+                .filter(plan -> normalized.equals(plan.domainId()))
+                .toList();
+    }
+
+    /**
      * 按关联标记标识查询方案。
      *
      * <p>用于「同一标记不重复排队」—— 若该标记已有未终结方案，

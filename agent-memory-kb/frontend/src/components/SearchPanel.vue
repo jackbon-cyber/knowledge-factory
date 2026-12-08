@@ -19,6 +19,13 @@ import type { FilterCondition, FilterLogic, RetrievedChunk } from '../api/types'
 const props = defineProps<{
   filters: FilterCondition[]
   logic: FilterLogic
+  /**
+   * 业务域标识。
+   *
+   * <p><b>空串即不按域过滤</b> —— 与后端的白名单式语义一致。
+   * 传入域名后检索只在该域内进行。
+   */
+  domainId?: string
 }>()
 
 /** 检索完成后把命中与耗时抛给父组件。 */
@@ -56,12 +63,14 @@ async function onSearch(): Promise<void> {
   errorMessage.value = ''
   try {
     const threshold = scoreThreshold.value.trim()
+    const domain = props.domainId?.trim()
     const response = await search({
       query: query.value.trim(),
       filters: props.filters,
       logic: props.logic,
       topK: topK.value,
       ...(threshold ? { scoreThreshold: Number(threshold) } : {}),
+      ...(domain ? { domainId: domain } : {}),
     })
     emit('result', response.hits, response.tookMs)
   } catch (error) {

@@ -6,9 +6,12 @@ import com.company.bj.agent.memorykb.factory.item.ItemStatus;
 import com.company.bj.agent.memorykb.factory.item.KnowledgeItem;
 import com.company.bj.agent.memorykb.factory.item.KnowledgeItemRepository;
 import com.company.bj.agent.memorykb.factory.item.LegacyItemMigrationService;
+import com.company.bj.agent.memorykb.factory.observability.MultiDomainGovernanceView;
 import com.company.bj.agent.memorykb.factory.provenance.ProvenanceQueryService;
 import com.company.bj.agent.memorykb.web.dto.AgingResultView;
 import com.company.bj.agent.memorykb.web.dto.ConsistencyReportView;
+import com.company.bj.agent.memorykb.web.dto.DomainBacklogView;
+import com.company.bj.agent.memorykb.web.dto.DomainRunStatusView;
 import com.company.bj.agent.memorykb.web.dto.KnowledgeItemView;
 import com.company.bj.agent.memorykb.web.dto.MigrationPreviewView;
 import com.company.bj.agent.memorykb.web.dto.MigrationResultView;
@@ -18,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -61,6 +65,9 @@ public class KnowledgeGovernanceController {
     /** 存量条目迁移服务。 */
     private final LegacyItemMigrationService migration;
 
+    /** 多域治理观测服务。 */
+    private final MultiDomainGovernanceView multiDomainView;
+
     /**
      * 构造治理运维接口。
      *
@@ -73,11 +80,72 @@ public class KnowledgeGovernanceController {
     public KnowledgeGovernanceController(KnowledgeItemRepository items,
             ProvenanceQueryService provenance, ConsistencyAuditor auditor,
             FlagAgingService aging, LegacyItemMigrationService migration) {
+        this(items, provenance, auditor, aging, migration, null);
+    }
+
+    /**
+     * 构造治理运维接口 —— 含多域治理观测。
+     *
+     * <p><b>标 {@code @Autowired}</b>：本类有两个构造器，
+     * Spring 遇到多构造器时无法自行判断该用哪个，必须显式指明。
+     *
+     * @param items          条目仓储
+     * @param provenance     溯源反查服务
+     * @param auditor        一致性巡检服务
+     * @param aging          老化清理服务
+     * @param migration      存量条目迁移服务
+     * @param multiDomainView 多域治理观测服务，可为 {@code null}（未装配时端点报不可用）
+     */
+    @Autowired
+    public KnowledgeGovernanceController(KnowledgeItemRepository items,
+            ProvenanceQueryService provenance, ConsistencyAuditor auditor,
+            FlagAgingService aging, LegacyItemMigrationService migration,
+            MultiDomainGovernanceView multiDomainView) {
         this.items = items;
         this.provenance = provenance;
         this.auditor = auditor;
         this.aging = aging;
         this.migration = migration;
+        this.multiDomainView = multiDomainView;
+    }
+
+    /**
+     * 查询按业务域分组的缺口积压。
+     *
+     * <p><b>为什么必须有这个视图</b>：多域接入后，「哪个域的缺口在堆积」
+     * 用全库一个数字是答不出来的 —— 一个域正常、另一个域积压三千条，
+     * 全库统计只显示「总数三千」，看不出问题出在哪。
+     *
+     * @return 各域的积压视图，无积压的域也会出现
+     */
+    @GetMapping("/domains/backlog")
+    public List<DomainBacklogView> domainBacklog() {
+        if (multiDomainView == null) {
+            // 未装配时明确报「不可用」，而不是返回空列表 ——
+            // 空列表会被读成「所有域都没有积压」，那是误导。
+            log.warn("多域治理观测未装配，无法提供按域的积压视图");
+            throw new IllegalStateException("多域治理观测能力未装配");
+        }
+        return DomainBacklogView.of(multiDomainView.backlogByDomain(Instant.now()));
+    }
+
+    /**
+     * 查询某业务域最近一次策展的运行状态。
+     *
+     * <p><b>「从未策展过」是可区分的</b>：返回 {@code hasRun=false}
+     * 与「尚无运行记录」的原因，而不是空指针 ——
+     * 「跑了但没产出」与「压根没被调度」要采取的行动完全不同。
+     *
+     * @param domainId 业务域标识，不传时取缺省域
+     * @return 运行状态视图
+     */
+    @GetMapping("/domains/runs/status")
+    public DomainRunStatusView domainRunStatus(@RequestParam(required = false) String domainId) {
+        if (multiDomainView == null) {
+            log.warn("多域治理观测未装配，无法提供按域的策展运行状态");
+            throw new IllegalStateException("多域治理观测能力未装配");
+        }
+        return DomainRunStatusView.of(multiDomainView.runStatusByDomain(domainId));
     }
 
     /**

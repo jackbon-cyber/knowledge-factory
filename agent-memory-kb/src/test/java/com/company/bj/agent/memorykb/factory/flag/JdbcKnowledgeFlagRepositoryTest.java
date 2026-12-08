@@ -3,6 +3,7 @@ package com.company.bj.agent.memorykb.factory.flag;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.List;
@@ -154,6 +155,52 @@ class JdbcKnowledgeFlagRepositoryTest {
     }
 
     /**
+     * 域字段持久化往返。
+     */
+    @Test
+    @DisplayName("域字段持久化往返")
+    void domainIdRoundTrips() {
+        repository.save(KnowledgeFlag.pending("f1", "business-agent", "sales", null,
+                IssueType.MISSING, "缺一条营收口径", null, Instant.now()));
+
+        assertThat(repository.findById("f1").orElseThrow().domainId()).isEqualTo("sales");
+    }
+
+    /**
+     * 未指定域时回落为缺省域。
+     */
+    @Test
+    @DisplayName("未指定域时回落为缺省域")
+    void blankDomainFallsBackToDefault() {
+        repository.save(KnowledgeFlag.pending("f1", "business-agent", "  ", null,
+                IssueType.MISSING, "缺一条营收口径", null, Instant.now()));
+
+        assertThat(repository.findById("f1").orElseThrow().domainId())
+                .isEqualTo(KnowledgeDomain.DEFAULT_DOMAIN_ID);
+    }
+
+    /**
+     * 按域查询只返回该域标记 —— 缺省域不是公共域。
+     */
+    @Test
+    @DisplayName("按域查询只返回该域标记")
+    void findByStatusAndDomainFiltersCorrectly() {
+        repository.save(domainedFlag("f1", "sales"));
+        repository.save(domainedFlag("f2", "finance"));
+        repository.save(KnowledgeFlag.pending("f3", "business-agent", null, null,
+                IssueType.MISSING, "缺一条通用口径", null, Instant.now()));
+
+        assertThat(repository.findByStatusAndDomain(FlagStatus.PENDING, "sales")).hasSize(1);
+        assertThat(repository.findByStatusAndDomain(FlagStatus.PENDING, "sales").get(0).id())
+                .isEqualTo("f1");
+        assertThat(repository.findByStatusAndDomain(FlagStatus.PENDING, "finance")).hasSize(1);
+        // 缺省域不吸收其他域的标记
+        assertThat(repository.findByStatusAndDomain(FlagStatus.PENDING,
+                KnowledgeDomain.DEFAULT_DOMAIN_ID)).hasSize(1);
+        assertThat(repository.findByStatusAndDomain(FlagStatus.PENDING, "unknown")).isEmpty();
+    }
+
+    /**
      * 构造一条测试用标记。
      *
      * @param id     标识
@@ -162,6 +209,18 @@ class JdbcKnowledgeFlagRepositoryTest {
      */
     private KnowledgeFlag flag(String id, FlagStatus status) {
         return flag(id, status, Instant.now());
+    }
+
+    /**
+     * 构造一条属于指定业务域的标记。
+     *
+     * @param id       标识
+     * @param domainId 业务域标识
+     * @return 标记
+     */
+    private KnowledgeFlag domainedFlag(String id, String domainId) {
+        return KnowledgeFlag.pending(id, "business-agent", domainId, null,
+                IssueType.MISSING, "缺一条营收口径", null, Instant.now());
     }
 
     /**

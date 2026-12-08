@@ -181,7 +181,10 @@ public class LegacyItemMigrationService {
                 if (topic == null || topic.isBlank()) {
                     continue;
                 }
-                documentIds.add(KnowledgeDocumentId.of(topic));
+                // 文档标识的派生必须带上标记所属的域 ——
+                // 否则非缺省域的条目永远匹配不上「已审核通过」的判据，
+                // 迁移会把它当草稿落下（而它其实早已被人批准过）。
+                documentIds.add(KnowledgeDocumentId.of(found.get().domainId(), topic));
             }
         }
         return documentIds;

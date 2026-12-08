@@ -1,6 +1,7 @@
 package com.company.bj.agent.memorykb.factory.curator;
 
 import com.company.bj.agent.memorykb.factory.approval.ApprovalService;
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import com.company.bj.agent.memorykb.factory.flag.FlagStatus;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlag;
 import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
@@ -160,11 +161,13 @@ public class CuratorService {
      * @return 策展运行记录
      */
     public CuratorRun curatePending(int limit) {
+        List<KnowledgeFlag> pending = flags.findByStatus(FlagStatus.PENDING);
         String runId = UUID.randomUUID().toString();
-        CuratorRun run = CuratorRun.started(runId, Instant.now(), approvalGateEnabled);
+        CuratorRun run = CuratorRun.started(runId, Instant.now(), approvalGateEnabled,
+                collectDomains(pending));
+        // 开始时就落库 —— 运行中的记录必须可见，否则进程崩了这次运行就彻底消失
         runs.save(run);
 
-        List<KnowledgeFlag> pending = flags.findByStatus(FlagStatus.PENDING);
         List<String> processedFlags = new ArrayList<>();
         List<String> updatedKnowledge = new ArrayList<>();
         CuratorRun.RunStatus status = CuratorRun.RunStatus.SUCCESS;
@@ -192,6 +195,24 @@ public class CuratorService {
         CuratorRun finished = run.finished(Instant.now(), processedFlags, updatedKnowledge, status);
         runs.save(finished);
         return finished;
+    }
+
+    /**
+     * 收集本批待处理标记覆盖的业务域。
+     *
+     * <p><b>为什么要记</b>：一次调度批处理跨域标记，运行记录本身不属于某个域；
+     * 但「某个域最近一次被策展是什么时候」必须可回答 ——
+     * 否则某个域的策展长期没跑，观测视图上看不出来。
+     *
+     * @param pending 本批待处理标记
+     * @return 业务域标识清单，保持首次出现顺序
+     */
+    private List<String> collectDomains(List<KnowledgeFlag> pending) {
+        Set<String> domains = new LinkedHashSet<>();
+        for (KnowledgeFlag flag : pending) {
+            domains.add(KnowledgeDomain.normalize(flag.domainId()));
+        }
+        return List.copyOf(domains);
     }
 
     /**
@@ -306,7 +327,7 @@ public class CuratorService {
 
             KnowledgeWriter.WriteResult written = writer.writeWithRelatedFlags(
                     result.flagIds(), result.title(), result.content(), sourceId,
-                    result.sourceRefs(), result.group().topic());
+                    result.sourceRefs(), result.group().topic(), group.domainId());
             processedFlagIds.addAll(result.flagIds());
             if (written.succeeded()) {
                 KnowledgeItem item = written.written().orElseThrow();

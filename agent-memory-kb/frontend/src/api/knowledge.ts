@@ -2,6 +2,8 @@ import { request, upload } from './client'
 import type {
   DeleteDocumentResponse,
   DocumentSummary,
+  DomainBacklog,
+  DomainRunStatus,
   IngestionResponse,
   SearchRequest,
   SearchResponse,
@@ -56,4 +58,24 @@ export function search(payload: SearchRequest): Promise<SearchResponse> {
     method: 'POST',
     body: JSON.stringify(payload),
   })
+}
+
+/**
+ * 查询按业务域分组的缺口积压。
+ *
+ * <p><b>无积压的域也会出现</b> —— 只列出有积压的域，
+ * 就无法回答「有没有域被漏掉了」。
+ */
+export function listDomainBacklog(): Promise<DomainBacklog[]> {
+  return request<DomainBacklog[]>('/api/governance/domains/backlog')
+}
+
+/**
+ * 查询某业务域最近一次策展的运行状态。
+ *
+ * @param domainId 业务域标识；省略时取缺省域
+ */
+export function getDomainRunStatus(domainId?: string): Promise<DomainRunStatus> {
+  const query = domainId ? `?domainId=${encodeURIComponent(domainId)}` : ''
+  return request<DomainRunStatus>(`/api/governance/domains/runs/status${query}`)
 }

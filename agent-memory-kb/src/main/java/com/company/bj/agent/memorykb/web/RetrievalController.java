@@ -54,7 +54,8 @@ public class RetrievalController {
             request.toFilterConditions(),
             request.logic(),
             request.topK(),
-            request.scoreThreshold());
+            request.scoreThreshold(),
+            request.domainId());
         long tookMs = (System.nanoTime() - startNanos) / 1_000_000L;
 
         List<HitResponse> responses = new ArrayList<>(hits.size());

@@ -52,10 +52,11 @@ public class CurationApprovalController {
      * @return 审核队列
      */
     @GetMapping("/queue")
-    public ApprovalQueueView queue(@RequestParam(required = false) Integer limit) {
+    public ApprovalQueueView queue(@RequestParam(required = false) Integer limit,
+                                   @RequestParam(required = false) String domainId) {
         int effectiveLimit = limit == null || limit <= 0 ? DEFAULT_LIMIT : limit;
         List<ApprovalView> items = new ArrayList<>();
-        for (CurationProposal proposal : approvals.pendingQueue(effectiveLimit)) {
+        for (CurationProposal proposal : approvals.pendingQueue(effectiveLimit, domainId)) {
             items.add(toView(proposal));
         }
         return ApprovalQueueView.of(approvals.pendingBacklog(), approvals.isGateEnabled(), items);
@@ -164,7 +165,7 @@ public class CurationApprovalController {
             decisions.add(new ApprovalView.DecisionView(approval.decision().name(),
                     approval.reviewer(), approval.decidedAt(), approval.reason()));
         }
-        return new ApprovalView(proposal.id(), proposal.flagId(), proposal.title(),
+        return new ApprovalView(proposal.id(), proposal.flagId(), proposal.domainId(), proposal.title(),
                 proposal.content(), proposal.sourceId(), proposal.traceId(),
                 proposal.status().name(), proposal.submittedAt(), decisions);
     }

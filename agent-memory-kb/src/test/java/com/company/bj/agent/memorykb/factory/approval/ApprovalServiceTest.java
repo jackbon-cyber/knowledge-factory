@@ -86,6 +86,7 @@ class ApprovalServiceTest {
         jdbc.execute("""
             CREATE TABLE kb_curation_plan (
                 id VARCHAR(36) PRIMARY KEY, flag_id VARCHAR(36) NOT NULL,
+                domain_id VARCHAR(64) NOT NULL DEFAULT 'default',
                 title VARCHAR(256) NOT NULL, content TEXT NOT NULL,
                 source_id VARCHAR(128), trace_id VARCHAR(36), status VARCHAR(16) NOT NULL,
                 submitted_at TIMESTAMP NOT NULL, written_at TIMESTAMP,
@@ -118,7 +119,7 @@ class ApprovalServiceTest {
             CREATE TABLE kb_curator_run (
                 id VARCHAR(36) PRIMARY KEY, started_at TIMESTAMP NOT NULL,
                 finished_at TIMESTAMP, flags_processed CLOB, knowledge_updated CLOB,
-                status VARCHAR(16))""");
+                domain_ids CLOB, status VARCHAR(16))""");
 
         ObjectMapper mapper = new ObjectMapper();
         proposals = new JdbcCurationProposalRepository(dataSource);
@@ -408,12 +409,94 @@ class ApprovalServiceTest {
     }
 
     /**
+     * 方案携带其所属业务域 —— 审核者据此判断该按谁的规范审。
+     */
+    @Test
+    @DisplayName("方案携带所属业务域")
+    void proposalCarriesDomainId() {
+        provenance.register("policy-2026", SourceAuthority.AUTHORITATIVE);
+        saveFlag("f1", "sales");
+        ApprovalService service = service(true);
+
+        service.submit("f1", "销售口径", "销售按签约口径统计", "policy-2026", null);
+
+        List<CurationProposal> queue = service.pendingQueue(10);
+        assertThat(queue).hasSize(1);
+        assertThat(queue.get(0).domainId()).isEqualTo("sales");
+    }
+
+    /**
+     * 按域过滤待审核队列 —— 不同域的方案规范不同，混在一起审核者无从下手。
+     */
+    @Test
+    @DisplayName("按域过滤只返回该域方案")
+    void queueFiltersByDomain() {
+        provenance.register("policy-2026", SourceAuthority.AUTHORITATIVE);
+        saveFlag("f1", "sales");
+        saveFlag("f2", "finance");
+        ApprovalService service = service(true);
+        service.submit("f1", "销售口径", "销售按签约口径统计", "policy-2026", null);
+        service.submit("f2", "财务口径", "财务按到账口径统计", "policy-2026", null);
+
+        List<CurationProposal> salesQueue = service.pendingQueue(10, "sales");
+
+        assertThat(salesQueue).hasSize(1);
+        assertThat(salesQueue.get(0).domainId()).isEqualTo("sales");
+        assertThat(salesQueue.get(0).title()).isEqualTo("销售口径");
+    }
+
+    /**
+     * 不指定域时返回全部域的方案。
+     */
+    @Test
+    @DisplayName("不指定业务域时返回全部方案")
+    void queueWithoutDomainReturnsAll() {
+        provenance.register("policy-2026", SourceAuthority.AUTHORITATIVE);
+        saveFlag("f1", "sales");
+        saveFlag("f2", "finance");
+        ApprovalService service = service(true);
+        service.submit("f1", "销售口径", "销售按签约口径统计", "policy-2026", null);
+        service.submit("f2", "财务口径", "财务按到账口径统计", "policy-2026", null);
+
+        assertThat(service.pendingQueue(10, null)).hasSize(2);
+        assertThat(service.pendingQueue(10, "  ")).hasSize(2);
+    }
+
+    /**
+     * 域标识以标记上的为准 —— 标记是上报时确定归属的，比调用方传参可靠。
+     */
+    @Test
+    @DisplayName("域标识以标记上的为准")
+    void domainComesFromFlagNotFromCaller() {
+        provenance.register("policy-2026", SourceAuthority.AUTHORITATIVE);
+        saveFlag("f1", "sales");
+        ApprovalService service = service(true);
+
+        // 调用方传了另一个域 —— 不应覆盖标记上的域
+        service.submitWithRelatedFlags(List.of("f1"), "销售口径", "正文", "policy-2026",
+                null, "finance");
+
+        assertThat(service.pendingQueue(10).get(0).domainId()).isEqualTo("sales");
+    }
+
+    /**
      * 保存一条待处理标记。
      *
      * @param id 标记标识
      */
     private void saveFlag(String id) {
         flags.save(KnowledgeFlag.pending(id, "business-agent", null, IssueType.MISSING,
+                "缺一条营收口径", "营收按到账口径统计", Instant.now()));
+    }
+
+    /**
+     * 构造一条属于指定业务域的标记。
+     *
+     * @param id       标记标识
+     * @param domainId 业务域标识
+     */
+    private void saveFlag(String id, String domainId) {
+        flags.save(KnowledgeFlag.pending(id, "business-agent", domainId, null, IssueType.MISSING,
                 "缺一条营收口径", "营收按到账口径统计", Instant.now()));
     }
 

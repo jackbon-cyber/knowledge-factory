@@ -23,13 +23,32 @@ import java.util.List;
  * @param logic          多条件的组合逻辑，缺省为 {@link FilterLogic#AND}
  * @param topK           返回条数上限，缺省为 10
  * @param scoreThreshold 相似度下限，缺省为不施加下限
+ * @param domainId       业务域标识，缺省为不按域过滤
  */
 public record SearchRequest(
     String query,
     List<FilterRequest> filters,
     FilterLogic logic,
     Integer topK,
-    Double scoreThreshold) {
+    Double scoreThreshold,
+    String domainId) {
+
+    /**
+     * 构造检索请求 —— 不按域过滤。
+     *
+     * <p><b>保留不带域的重载</b>：既有调用方（前端旧版本、外部脚本）
+     * 不必因新增字段而改动 —— 向后兼容不该以「所有调用点都要改」的形式实现。
+     *
+     * @param query          查询文本
+     * @param filters        元数据过滤条件
+     * @param logic          多条件的组合逻辑
+     * @param topK           返回条数上限
+     * @param scoreThreshold 相似度下限
+     */
+    public SearchRequest(String query, List<FilterRequest> filters, FilterLogic logic,
+            Integer topK, Double scoreThreshold) {
+        this(query, filters, logic, topK, scoreThreshold, null);
+    }
 
     /** 默认返回条数。 */
     public static final int DEFAULT_TOP_K = 10;
@@ -45,6 +64,7 @@ public record SearchRequest(
      * @param logic          多条件的组合逻辑
      * @param topK           返回条数上限
      * @param scoreThreshold 相似度下限
+     * @param domainId       业务域标识
      */
     public SearchRequest {
         filters = filters == null ? List.of() : List.copyOf(filters);

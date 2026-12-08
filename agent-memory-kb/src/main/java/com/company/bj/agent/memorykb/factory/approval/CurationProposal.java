@@ -1,5 +1,6 @@
 package com.company.bj.agent.memorykb.factory.approval;
 
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -13,6 +14,7 @@ import java.util.Objects;
  *
  * @param id            方案标识
  * @param flagId        关联的缺口标记标识
+ * @param domainId      所属业务域标识 —— 审核队列按域隔离的依据
  * @param title         方案标题
  * @param content       方案正文 —— 拟写入知识库的内容
  * @param sourceId      引用的原始信源标识，可为空
@@ -26,6 +28,7 @@ import java.util.Objects;
 public record CurationProposal(
     String id,
     String flagId,
+    String domainId,
     String title,
     String content,
     String sourceId,
@@ -46,6 +49,7 @@ public record CurationProposal(
         Objects.requireNonNull(content, "方案正文不能为空");
         Objects.requireNonNull(status, "方案状态不能为空");
         Objects.requireNonNull(submittedAt, "提交时间不能为空");
+        domainId = KnowledgeDomain.normalize(domainId);
         if (id.isBlank()) {
             throw new IllegalArgumentException("方案标识不能为空");
         }
@@ -78,7 +82,7 @@ public record CurationProposal(
      */
     public static CurationProposal pendingReview(String id, String flagId, String title,
             String content, String sourceId, String traceId, Instant submittedAt) {
-        return pendingReview(id, flagId, title, content, sourceId, traceId, submittedAt, List.of());
+        return pendingReview(id, flagId, null, title, content, sourceId, traceId, submittedAt, List.of());
     }
 
     /**
@@ -97,7 +101,28 @@ public record CurationProposal(
     public static CurationProposal pendingReview(String id, String flagId, String title,
             String content, String sourceId, String traceId, Instant submittedAt,
             List<String> relatedFlagIds) {
-        return new CurationProposal(id, flagId, title, content, sourceId, traceId,
+        return pendingReview(id, flagId, null, title, content, sourceId, traceId, submittedAt,
+                relatedFlagIds);
+    }
+
+    /**
+     * 构造一条待审核的方案 —— 显式指定业务域与参与归纳的全部标记标识。
+     *
+     * @param id              方案标识
+     * @param flagId          关联的标记标识
+     * @param domainId        所属业务域标识，可为空（取缺省域）
+     * @param title           方案标题
+     * @param content         方案正文
+     * @param sourceId        引用的信源标识，可为空
+     * @param traceId         引用的轨迹标识，可为空
+     * @param submittedAt     提交时间
+     * @param relatedFlagIds  参与归纳的全部标记标识
+     * @return 待审核方案
+     */
+    public static CurationProposal pendingReview(String id, String flagId, String domainId,
+            String title, String content, String sourceId, String traceId, Instant submittedAt,
+            List<String> relatedFlagIds) {
+        return new CurationProposal(id, flagId, domainId, title, content, sourceId, traceId,
                 PlanStatus.PENDING_REVIEW, submittedAt, null, null, relatedFlagIds);
     }
 
@@ -107,7 +132,7 @@ public record CurationProposal(
      * @return 已批准的方案
      */
     public CurationProposal approve() {
-        return new CurationProposal(id, flagId, title, content, sourceId, traceId,
+        return new CurationProposal(id, flagId, domainId, title, content, sourceId, traceId,
                 PlanStatus.APPROVED, submittedAt, writtenAt, failureReason, relatedFlagIds);
     }
 
@@ -117,7 +142,7 @@ public record CurationProposal(
      * @return 已驳回的方案
      */
     public CurationProposal reject() {
-        return new CurationProposal(id, flagId, title, content, sourceId, traceId,
+        return new CurationProposal(id, flagId, domainId, title, content, sourceId, traceId,
                 PlanStatus.REJECTED, submittedAt, writtenAt, failureReason, relatedFlagIds);
     }
 
@@ -128,7 +153,7 @@ public record CurationProposal(
      * @return 已写入的方案
      */
     public CurationProposal markWritten(Instant writtenAt) {
-        return new CurationProposal(id, flagId, title, content, sourceId, traceId,
+        return new CurationProposal(id, flagId, domainId, title, content, sourceId, traceId,
                 PlanStatus.WRITTEN, submittedAt, writtenAt, null, relatedFlagIds);
     }
 
@@ -139,7 +164,7 @@ public record CurationProposal(
      * @return 写入失败的方案
      */
     public CurationProposal markWriteFailed(String reason) {
-        return new CurationProposal(id, flagId, title, content, sourceId, traceId,
+        return new CurationProposal(id, flagId, domainId, title, content, sourceId, traceId,
                 PlanStatus.WRITE_FAILED, submittedAt, writtenAt, reason, relatedFlagIds);
     }
 
@@ -149,7 +174,7 @@ public record CurationProposal(
      * @return 重新提交的方案
      */
     public CurationProposal resubmit() {
-        return new CurationProposal(id, flagId, title, content, sourceId, traceId,
+        return new CurationProposal(id, flagId, domainId, title, content, sourceId, traceId,
                 PlanStatus.PENDING_REVIEW, submittedAt, writtenAt, failureReason, relatedFlagIds);
     }
 }

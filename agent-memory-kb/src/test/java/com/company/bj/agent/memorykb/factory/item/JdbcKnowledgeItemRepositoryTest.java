@@ -2,6 +2,7 @@ package com.company.bj.agent.memorykb.factory.item;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.company.bj.agent.memorykb.factory.domain.KnowledgeDomain;
 import com.company.bj.agent.memorykb.factory.provenance.SourceAuthority;
 import com.company.bj.agent.memorykb.factory.provenance.SourceRef;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -171,5 +172,53 @@ class JdbcKnowledgeItemRepositoryTest {
 
         assertThat(repository.findById("i1").orElseThrow().type()).isEqualTo(ItemType.SKILL);
         assertThat(repository.findById("i2").orElseThrow().type()).isEqualTo(ItemType.DATA_GUIDE);
+    }
+
+    /**
+     * 域字段持久化往返。
+     */
+    @Test
+    @DisplayName("域字段持久化往返")
+    void domainIdRoundTrips() {
+        Instant now = Instant.now();
+        repository.save(KnowledgeItem.draft("i1", "doc1", "sales", ItemType.DOMAIN,
+                "销售口径", now, List.of(), now));
+
+        assertThat(repository.findById("i1").orElseThrow().domainId()).isEqualTo("sales");
+    }
+
+    /**
+     * 未指定域时回落为缺省域。
+     */
+    @Test
+    @DisplayName("未指定域时回落为缺省域")
+    void blankDomainFallsBackToDefault() {
+        Instant now = Instant.now();
+        repository.save(KnowledgeItem.draft("i1", "doc1", "  ", ItemType.DOMAIN,
+                "营收口径", now, List.of(), now));
+
+        assertThat(repository.findById("i1").orElseThrow().domainId())
+                .isEqualTo(KnowledgeDomain.DEFAULT_DOMAIN_ID);
+    }
+
+    /**
+     * 按域查询只返回该域条目 —— 缺省域不是公共域。
+     */
+    @Test
+    @DisplayName("按域查询只返回该域条目")
+    void findByDomainReturnsOnlyThatDomain() {
+        Instant now = Instant.now();
+        repository.save(KnowledgeItem.draft("i1", "doc1", "sales", ItemType.DOMAIN,
+                "销售口径", now, List.of(), now));
+        repository.save(KnowledgeItem.draft("i2", "doc2", "finance", ItemType.DOMAIN,
+                "财务口径", now, List.of(), now));
+        repository.save(KnowledgeItem.draft("i3", "doc3", ItemType.DOMAIN,
+                "通用口径", now, List.of(), now));
+
+        assertThat(repository.findByDomain("sales")).hasSize(1);
+        assertThat(repository.findByDomain("finance")).hasSize(1);
+        // 缺省域不是公共域 —— 它不吸收其他域的条目
+        assertThat(repository.findByDomain(KnowledgeDomain.DEFAULT_DOMAIN_ID)).hasSize(1);
+        assertThat(repository.findByDomain("unknown")).isEmpty();
     }
 }

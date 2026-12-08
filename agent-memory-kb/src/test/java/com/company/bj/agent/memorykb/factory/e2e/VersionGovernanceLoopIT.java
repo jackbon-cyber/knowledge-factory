@@ -102,6 +102,7 @@ class VersionGovernanceLoopIT {
         jdbc.execute("""
             CREATE TABLE kb_curation_plan (
                 id VARCHAR(36) PRIMARY KEY, flag_id VARCHAR(36) NOT NULL,
+                domain_id VARCHAR(64) NOT NULL DEFAULT 'default',
                 title VARCHAR(256) NOT NULL, content TEXT NOT NULL,
                 source_id VARCHAR(128), trace_id VARCHAR(36), status VARCHAR(16) NOT NULL,
                 submitted_at TIMESTAMP NOT NULL, written_at TIMESTAMP,
@@ -134,7 +135,7 @@ class VersionGovernanceLoopIT {
             CREATE TABLE kb_curator_run (
                 id VARCHAR(36) PRIMARY KEY, started_at TIMESTAMP NOT NULL,
                 finished_at TIMESTAMP, flags_processed CLOB, knowledge_updated CLOB,
-                status VARCHAR(16), approval_gate_enabled BOOLEAN)""");
+                domain_ids CLOB, status VARCHAR(16), approval_gate_enabled BOOLEAN)""");
 
         ObjectMapper mapper = new ObjectMapper();
         flags = new JdbcKnowledgeFlagRepository(dataSource);

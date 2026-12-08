@@ -157,6 +157,54 @@ class ChromaKnowledgeRetrieverTest {
     }
 
     @Test
+    void 指定业务域时域条件下推到向量库() throws Exception {
+        enqueueCollection();
+        enqueueQuery(List.of("doc1"), List.of("命中内容"), List.of(0.25));
+
+        retriever.retrieve("查询", List.of(), FilterLogic.AND, 10, null, "sales");
+
+        server.takeRequest();
+        RecordedRequest queryRequest = server.takeRequest();
+        JsonNode body = mapper.readTree(queryRequest.getBody().readUtf8());
+        // 域条件必须下推 —— 若改成「先取 topK 再剔除」，
+        // 被剔除的命中会占用 topK 名额，表现为「有本域内容却返回不足」。
+        JsonNode where = body.get("where");
+        assertThat(where.get("domain_id").get("$eq").asText()).isEqualTo("sales");
+    }
+
+    @Test
+    void 域条件与用户条件以and组合() throws Exception {
+        enqueueCollection();
+        enqueueQuery(List.of("doc1"), List.of("命中内容"), List.of(0.25));
+
+        retriever.retrieve("查询",
+            List.of(new FilterCondition("kb", "eq", "k1")),
+            FilterLogic.OR, 10, null, "sales");
+
+        server.takeRequest();
+        RecordedRequest queryRequest = server.takeRequest();
+        JsonNode body = mapper.readTree(queryRequest.getBody().readUtf8());
+        JsonNode and = body.get("where").get("$and");
+        assertThat(and).hasSize(2);
+        // 域条件与用户条件是交集关系，一律用 AND
+        assertThat(and.get(0).get("domain_id").get("$eq").asText()).isEqualTo("sales");
+        assertThat(and.get(1).get("kb").get("$eq").asText()).isEqualTo("k1");
+    }
+
+    @Test
+    void 空白业务域不按域过滤() throws Exception {
+        enqueueCollection();
+        enqueueQuery(List.of("doc1"), List.of("命中内容"), List.of(0.25));
+
+        retriever.retrieve("查询", List.of(), FilterLogic.AND, 10, null, "  ");
+
+        server.takeRequest();
+        RecordedRequest queryRequest = server.takeRequest();
+        JsonNode body = mapper.readTree(queryRequest.getBody().readUtf8());
+        assertThat(body.has("where")).isFalse();
+    }
+
+    @Test
     void 多条件与构造and结构() throws Exception {
         enqueueCollection();
         enqueueQuery(List.of("doc1"), List.of("命中内容"), List.of(0.25));
