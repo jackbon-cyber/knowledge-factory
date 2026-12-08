@@ -31,6 +31,7 @@ import com.company.bj.agent.memorykb.factory.flag.KnowledgeFlagRepository;
 import com.company.bj.agent.memorykb.factory.item.GovernedKnowledgeVisibility;
 import com.company.bj.agent.memorykb.factory.item.JdbcKnowledgeItemRepository;
 import com.company.bj.agent.memorykb.factory.item.KnowledgeItemRepository;
+import com.company.bj.agent.memorykb.factory.item.LegacyItemMigrationService;
 import com.company.bj.agent.memorykb.factory.provenance.ProvenanceService;
 import com.company.bj.agent.memorykb.factory.version.VersionGovernanceProperties;
 import com.company.bj.agent.memorykb.factory.trace.AgentTraceRepository;
@@ -181,7 +182,8 @@ public class KnowledgeFactoryConfiguration {
             @Value("${memorykb.curation.batch-size:10}") int batchSize,
             @Value("${memorykb.curation.lock-lease-seconds:600}") long lockLeaseSeconds,
             @Value("${memorykb.curation.approval-gate.enabled:true}") boolean gateEnabled,
-            @Value("${memorykb.curation.cross-item-synthesis:false}") boolean crossItemSynthesisEnabled) {
+            @Value("${memorykb.version-governance.cross-item-synthesis:false}")
+            boolean crossItemSynthesisEnabled) {
         return new CurationProperties(schedulerEnabled, Duration.ofSeconds(intervalSeconds),
                 batchSize, Duration.ofSeconds(lockLeaseSeconds), gateEnabled,
                 crossItemSynthesisEnabled);
@@ -370,6 +372,24 @@ public class KnowledgeFactoryConfiguration {
             log.info("业务轨治理过滤未启用，检索结果不做生效状态过滤");
         }
         return new GovernedKnowledgeVisibility(items, enabled);
+    }
+
+    /**
+     * 提供存量条目迁移服务。
+     *
+     * <p>打开治理过滤开关<b>之前</b>必须先跑一次迁移 ——
+     * 存量条目全是草稿态，过滤一开业务轨检索会全部落空（见 ADR D11）。
+     *
+     * @param items     条目仓储
+     * @param flags     标记仓储
+     * @param proposals 方案仓储
+     * @return 迁移服务
+     */
+    @Bean
+    public LegacyItemMigrationService legacyItemMigrationService(
+            KnowledgeItemRepository items, KnowledgeFlagRepository flags,
+            CurationProposalRepository proposals) {
+        return new LegacyItemMigrationService(items, flags, proposals);
     }
 
     /**

@@ -5,14 +5,19 @@ import com.company.bj.agent.memorykb.factory.flag.FlagAgingService;
 import com.company.bj.agent.memorykb.factory.item.ItemStatus;
 import com.company.bj.agent.memorykb.factory.item.KnowledgeItem;
 import com.company.bj.agent.memorykb.factory.item.KnowledgeItemRepository;
+import com.company.bj.agent.memorykb.factory.item.LegacyItemMigrationService;
 import com.company.bj.agent.memorykb.factory.provenance.ProvenanceQueryService;
 import com.company.bj.agent.memorykb.web.dto.AgingResultView;
 import com.company.bj.agent.memorykb.web.dto.ConsistencyReportView;
 import com.company.bj.agent.memorykb.web.dto.KnowledgeItemView;
+import com.company.bj.agent.memorykb.web.dto.MigrationPreviewView;
+import com.company.bj.agent.memorykb.web.dto.MigrationResultView;
 import com.company.bj.agent.memorykb.web.dto.ProvenanceView;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -39,6 +44,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/governance")
 public class KnowledgeGovernanceController {
 
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeGovernanceController.class);
+
     /** 条目仓储。 */
     private final KnowledgeItemRepository items;
 
@@ -51,6 +58,9 @@ public class KnowledgeGovernanceController {
     /** 老化清理服务。 */
     private final FlagAgingService aging;
 
+    /** 存量条目迁移服务。 */
+    private final LegacyItemMigrationService migration;
+
     /**
      * 构造治理运维接口。
      *
@@ -58,14 +68,16 @@ public class KnowledgeGovernanceController {
      * @param provenance 溯源反查服务
      * @param auditor    一致性巡检服务
      * @param aging      老化清理服务
+     * @param migration  存量条目迁移服务
      */
     public KnowledgeGovernanceController(KnowledgeItemRepository items,
             ProvenanceQueryService provenance, ConsistencyAuditor auditor,
-            FlagAgingService aging) {
+            FlagAgingService aging, LegacyItemMigrationService migration) {
         this.items = items;
         this.provenance = provenance;
         this.auditor = auditor;
         this.aging = aging;
+        this.migration = migration;
     }
 
     /**
@@ -138,6 +150,63 @@ public class KnowledgeGovernanceController {
     public AgingResultView cleanAgedFlags() {
         FlagAgingService.AgingResult result = aging.cleanAged(Instant.now());
         return new AgingResultView(result.threshold(), result.count(), result.cleanedIds());
+    }
+
+    /**
+     * 预览存量条目迁移 —— 只报告将要做的事，不改数据。
+     *
+     * <p><b>迁移必须先看得见再动手</b>：批量改状态不可逆。
+     *
+     * @param mode 迁移模式，默认只迁「已审核通过」的条目
+     * @return 预览报告
+     */
+    @GetMapping("/migration/legacy-items")
+    public MigrationPreviewView previewLegacyMigration(
+            @RequestParam(required = false) String mode) {
+        LegacyItemMigrationService.Mode effectiveMode = parseMode(mode);
+        return MigrationPreviewView.of(migration.preview(effectiveMode), effectiveMode.name());
+    }
+
+    /**
+     * 执行存量条目迁移 —— 把「已审核通过」的草稿条目置为生效。
+     *
+     * <p><b>这是写操作</b>，但只改条目状态、不改知识内容 ——
+     * 内容在审核批准那一刻就已经写好了，迁移只是把状态补齐。
+     *
+     * <p><b>必须在打开治理过滤开关之前执行</b>：存量条目全是草稿态，
+     * 过滤一开业务轨检索会全部落空。
+     *
+     * @param mode 迁移模式，默认只迁「已审核通过」的条目
+     * @return 迁移报告
+     */
+    @PostMapping("/migration/legacy-items")
+    public MigrationResultView migrateLegacyItems(
+            @RequestParam(required = false) String mode) {
+        LegacyItemMigrationService.Mode effectiveMode = parseMode(mode);
+        LegacyItemMigrationService.MigrationReport report =
+                migration.migrate(Instant.now(), effectiveMode);
+        return MigrationResultView.of(report, effectiveMode.name());
+    }
+
+    /**
+     * 解析迁移模式取值。
+     *
+     * <p>取值非法时回退到保守模式并记日志 —— 迁移是批量改状态的操作，
+     * 不能因为参数写错就按激进模式执行。
+     *
+     * @param raw 原始取值
+     * @return 迁移模式
+     */
+    private LegacyItemMigrationService.Mode parseMode(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return LegacyItemMigrationService.Mode.REVIEWED_ONLY;
+        }
+        try {
+            return LegacyItemMigrationService.Mode.valueOf(raw.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            log.warn("迁移模式 {} 不可识别，回退到保守模式 REVIEWED_ONLY", raw);
+            return LegacyItemMigrationService.Mode.REVIEWED_ONLY;
+        }
     }
 
     /**

@@ -1,10 +1,13 @@
 package com.company.bj.agent.memorykb.web;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.company.bj.agent.memorykb.factory.approval.CurationProposalRepository;
+import com.company.bj.agent.memorykb.factory.approval.JdbcCurationProposalRepository;
 import com.company.bj.agent.memorykb.factory.consistency.ConsistencyAuditor;
 import com.company.bj.agent.memorykb.factory.flag.FlagAgingService;
 import com.company.bj.agent.memorykb.factory.flag.JdbcKnowledgeFlagRepository;
@@ -14,6 +17,7 @@ import com.company.bj.agent.memorykb.factory.item.ItemType;
 import com.company.bj.agent.memorykb.factory.item.JdbcKnowledgeItemRepository;
 import com.company.bj.agent.memorykb.factory.item.KnowledgeItem;
 import com.company.bj.agent.memorykb.factory.item.KnowledgeItemRepository;
+import com.company.bj.agent.memorykb.factory.item.LegacyItemMigrationService;
 import com.company.bj.agent.memorykb.factory.provenance.ProvenanceQueryService;
 import com.company.bj.agent.memorykb.factory.provenance.ProvenanceService;
 import com.company.bj.agent.memorykb.factory.provenance.SourceAuthority;
@@ -65,6 +69,14 @@ class KnowledgeGovernanceControllerTest {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         jdbc.execute("DROP TABLE IF EXISTS kb_flag");
         jdbc.execute("DROP TABLE IF EXISTS kb_knowledge_item");
+        jdbc.execute("DROP TABLE IF EXISTS kb_curation_plan");
+        jdbc.execute("""
+            CREATE TABLE kb_curation_plan (
+                id VARCHAR(36) PRIMARY KEY, flag_id VARCHAR(36) NOT NULL,
+                title VARCHAR(256) NOT NULL, content TEXT NOT NULL,
+                source_id VARCHAR(128), trace_id VARCHAR(36), status VARCHAR(16) NOT NULL,
+                submitted_at TIMESTAMP NOT NULL, written_at TIMESTAMP,
+                failure_reason VARCHAR(512), related_flag_ids TEXT)""");
         jdbc.execute("""
             CREATE TABLE kb_flag (
                 id VARCHAR(36) PRIMARY KEY, agent_id VARCHAR(128) NOT NULL,
@@ -88,9 +100,13 @@ class KnowledgeGovernanceControllerTest {
         // 向量库客户端传 null —— 巡检会显式报告「无法检查」
         ConsistencyAuditor auditor = new ConsistencyAuditor(items, null, "knowledge");
         FlagAgingService aging = new FlagAgingService(flags, Duration.ofMinutes(1));
+        CurationProposalRepository proposals = new JdbcCurationProposalRepository(dataSource);
+        LegacyItemMigrationService migration =
+                new LegacyItemMigrationService(items, flags, proposals);
 
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new KnowledgeGovernanceController(items, provenance, auditor, aging))
+                .standaloneSetup(new KnowledgeGovernanceController(items, provenance, auditor,
+                        aging, migration))
                 .build();
     }
 
@@ -194,6 +210,60 @@ class KnowledgeGovernanceControllerTest {
         mockMvc.perform(post("/api/governance/flags/aging"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.count").value(0));
+    }
+
+    /**
+     * 迁移预览：只报告不改动 —— 数据状态不变。
+     */
+    @Test
+    @DisplayName("迁移预览只报告不改数据")
+    void migrationPreviewDoesNotChangeData() throws Exception {
+        saveDraftItem("i1", "doc1");
+
+        mockMvc.perform(get("/api/governance/migration/legacy-items"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mode").value("REVIEWED_ONLY"))
+                .andExpect(jsonPath("$.draftCount").value(1))
+                .andExpect(jsonPath("$.activeCount").value(0));
+
+        // 关键断言：预览不写库
+        assertThat(items.findByStatus(ItemStatus.ACTIVE)).isEmpty();
+        assertThat(items.findByStatus(ItemStatus.DRAFT)).hasSize(1);
+    }
+
+    /**
+     * 执行迁移：草稿条目被迁为生效。
+     */
+    @Test
+    @DisplayName("执行迁移把草稿条目置为生效")
+    void migrationActivatesDraftItems() throws Exception {
+        saveDraftItem("i1", "doc1");
+
+        mockMvc.perform(post("/api/governance/migration/legacy-items")
+                        .param("mode", "INCLUDE_UNREVIEWED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mode").value("INCLUDE_UNREVIEWED"))
+                .andExpect(jsonPath("$.migratedIds.length()").value(1));
+
+        assertThat(items.findByStatus(ItemStatus.ACTIVE)).hasSize(1);
+        assertThat(items.findByStatus(ItemStatus.DRAFT)).isEmpty();
+    }
+
+    /**
+     * 非法模式回退到保守模式 —— 不能因为参数写错就按激进模式执行。
+     */
+    @Test
+    @DisplayName("非法迁移模式回退到保守模式")
+    void invalidModeFallsBackToConservative() throws Exception {
+        saveDraftItem("i1", "doc1");
+
+        mockMvc.perform(post("/api/governance/migration/legacy-items")
+                        .param("mode", "随便写的"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mode").value("REVIEWED_ONLY"));
+
+        // 保守模式下没人审过的草稿不该被迁成生效
+        assertThat(items.findByStatus(ItemStatus.ACTIVE)).isEmpty();
     }
 
     /**

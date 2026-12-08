@@ -37,15 +37,25 @@
 
 - [x] 6.1 新建 `KnowledgeGovernanceController` —— 在效条目查询、按版本查回、溯源反查、一致性巡检、老化清理五个端点；不装配给任何智能体
 - [x] 6.2 新建四个 DTO（`KnowledgeItemView` / `ConsistencyReportView` / `ProvenanceView` / `AgingResultView`）—— 不直接暴露实体
-- [x] 6.3 `KnowledgeGovernanceControllerTest` —— 每个端点至少一条 happy path + 一条失败路径（7 个用例通过）
+- [x] 6.3 `KnowledgeGovernanceControllerTest` —— 每个端点至少一条 happy path + 一条失败路径（10 个用例通过）
 
-## 7. 端到端验证
+## 7. 存量数据迁移
 
-- [x] 7.1 新建 `VersionGovernanceLoopIT` —— 覆盖「草稿 → 生效 → 被替代 → 归档」三态流转、版本链建立、业务轨过滤、归纳汇聚四条链路
-- [x] 7.2 全量 `mvn -o test` 通过（427 用例 0 失败）
-- [x] 7.3 `mvn -o test -Dtest="*IT"` 通过（含新增 5 个用例）
+- [x] 7.1 新建 `LegacyItemMigrationService` —— 把「已审核通过」的草稿条目置为生效；判据三选（草稿态 + 有 WRITTEN 方案 + 同文档无生效版本），宁可漏迁不可错迁
+- [x] 7.2 提供 `preview()` 只读预览与 `migrate()` 执行两个入口，迁移幂等
+- [x] 7.3 提供 `Mode.INCLUDE_UNREVIEWED` 模式 —— 仅适用于审核闸门关闭过的部署；参数非法时回退到保守模式
+- [x] 7.4 治理运维接口新增「迁移预览」与「执行迁移」两个端点
+- [x] 7.5 `LegacyItemMigrationServiceTest` —— 6 个用例覆盖：已审核的迁出、没审的不迁、激进模式、已有生效版本跳过、幂等、预览不改数据
+- [x] 7.6 README 补「上线顺序：迁移必须在开过滤开关之前」与迁移判据说明
 
-## 8. 规格与文档回填
+## 8. 端到端验证
 
-- [x] 8.1 `openspec/specs/knowledge-version-governance/spec.md` 补充「业务轨检索按治理状态过滤」需求与「归纳不重复处理」场景
-- [x] 8.2 `docs/adr/001-knowledge-factory-boundary.md` 补 D11 决策表
+- [x] 8.1 新建 `VersionGovernanceLoopIT` —— 覆盖「草稿 → 生效 → 被替代 → 归档」三态流转、版本链建立、业务轨过滤、归纳汇聚四条链路
+- [x] 8.2 全量 `mvn -o test` 通过
+- [x] 8.3 `mvn -o test -Dtest="*IT"` 通过（含新增 5 个用例）
+
+## 9. 规格与文档回填
+
+- [x] 9.1 `openspec/specs/knowledge-version-governance/spec.md` 补充「业务轨检索按治理状态过滤」需求与「归纳不重复处理」场景
+- [x] 9.2 `docs/adr/001-knowledge-factory-boundary.md` 补 D11 决策表
+- [x] 9.3 新增 `knowledge-governance-operations` 规格（运维接口）

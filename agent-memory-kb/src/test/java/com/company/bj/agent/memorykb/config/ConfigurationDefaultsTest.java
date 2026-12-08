@@ -70,6 +70,30 @@ class ConfigurationDefaultsTest {
         assertThat(properties.flagAgingWindow()).isEqualTo(java.time.Duration.ZERO);
     }
 
+    /**
+     * 配置键名与装配代码读取的键名必须一致。
+     *
+     * <p><b>为什么钉这个</b>：治理开关有<b>两处</b>读取同一语义 ——
+     * {@code VersionGovernanceProperties}（策展服务用）与
+     * {@code CurationProperties}（调度器用）。两处若读了不同的键，
+     * 其中一处会永远读到默认值（{@code false}），
+     * 而现象是「开关明明打开却不生效」—— 极难定位。
+     *
+     * <p>这里断言 YAML 里的键名与装配代码里的键名逐字对应。
+     */
+    @Test
+    void 治理开关的配置键名在YAML与装配代码中一致() throws Exception {
+        String yaml = Files.readString(Path.of("src/main/resources/application.yml"));
+
+        // 归纳开关：YAML 在 version-governance 段下，装配代码必须读同一个键
+        assertThat(yaml).contains("cross-item-synthesis: ${KB_CROSS_ITEM_SYNTHESIS:false}");
+        assertThat(yaml).doesNotContain("curation:\n    cross-item-synthesis");
+
+        // 治理过滤开关
+        assertThat(yaml).contains(
+                "governed-retrieval-enabled: ${KB_GOVERNED_RETRIEVAL_ENABLED:false}");
+    }
+
     @Test
     void 配置文件不含真实密钥() throws Exception {
         String yaml = Files.readString(Path.of("src/main/resources/application.yml"));
