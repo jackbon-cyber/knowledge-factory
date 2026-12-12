@@ -22,6 +22,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
+    # Maven 工程在子目录 agent-memory-kb/，不在仓库根 ——
+    # 根目录没有 pom.xml，所有 mvn 命令都必须在这个目录下执行。
+    #
+    # 用 defaults 而不是给每个 step 单独加 working-directory：
+    # 单独加的话，将来新增一个 mvn step 忘了带就会重复踩同一个坑，
+    # 而报错是「there is no POM in this directory (…/knowledge-factory)」——
+    # 它读起来像「仓库缺文件」，实际只是跑错了目录。
+    defaults:
+      run:
+        working-directory: agent-memory-kb
+
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -32,6 +43,16 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+
+      # 前端用独立工具链，与 JDK 无关。
+      # 不锁版本的话 npm ci 会随 runner 镜像的 Node 大版本漂移，
+      # 「本地能过、CI 挂」里最难查的一类就是这个。
+      - name: 安装 Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: agent-memory-kb/frontend/package-lock.json
 
       - name: 缓存 Maven 依赖
         uses: actions/cache@v4
@@ -58,7 +79,7 @@ jobs:
       # 以及「知识库从真实使用中长出正确内容」的完整回路。
       #
       # 依赖外部服务的用例（真实嵌入服务 / ChromaDB / 对话模型）带显式开关，
-      # 没有开关时会被<b>明确跳过</b>而不是误报失败 ——
+      # 没有开关时会被明确跳过而不是误报失败 ——
       # 报错指向「网络不可达 / 鉴权失败」这类与本工程代码无关的原因，
       # 会把真实缺陷淹没在噪音里。
       - name: 端到端测试
@@ -66,6 +87,7 @@ jobs:
 
       # 门禁 4：前端控制台
       # 知识工厂的控制台是 Vue 3 + Vite，与后端独立构建。
+      # step 级 working-directory 覆盖 job 级 defaults，相对仓库根解析。
       - name: 前端类型检查与测试
         working-directory: agent-memory-kb/frontend
         run: |
