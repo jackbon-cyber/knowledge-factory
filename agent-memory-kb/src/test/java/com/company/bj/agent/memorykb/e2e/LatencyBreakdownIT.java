@@ -36,6 +36,11 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
  * 本地要跑时设 {@code E2E_IT=true} 与 {@code DASHSCOPE_API_KEY} 即可。
  */
 @EnabledIfEnvironmentVariable(named = "E2E_IT", matches = "true")
+// 本用例还依赖真实嵌入服务（见类注释）：
+// 只开 E2E_IT 而不配 Key 时，它会在建集合之后才炸在 requireApiKey 上，
+// 报错指向「没配环境变量」而不是本工程代码，正好是类注释里说要避免的噪音。
+// 补上第二个开关，让「缺 Key」表现为明确跳过。
+@EnabledIfEnvironmentVariable(named = "DASHSCOPE_API_KEY", matches = ".+")
 class LatencyBreakdownIT {
 
     @Test
@@ -48,7 +53,10 @@ class LatencyBreakdownIT {
                 new ObjectMapper());
 
         ChromaProperties chromaProps = new ChromaProperties();
-        ChromaClient chroma = new ChromaClient(chromaProps, HttpClient.newHttpClient(),
+        // 必须用 HTTP/1.1：JDK HttpClient 默认 HTTP/2，会对明文地址发 h2c 升级，
+        // 而 Chroma 的 uvicorn 服务端不支持 h2c，直接回 400。
+        ChromaClient chroma = new ChromaClient(chromaProps,
+            HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(),
             new ObjectMapper());
 
         String collectionId = chroma.createCollection(chromaProps.getKnowledgeCollection());

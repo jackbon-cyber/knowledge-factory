@@ -53,11 +53,19 @@ public class KnowledgeConfiguration {
     /**
      * 提供共享的 HTTP 客户端。
      *
+     * <p><b>必须显式降到 HTTP/1.1。</b>JDK 的 {@link HttpClient} 默认是
+     * {@link HttpClient.Version#HTTP_2}，对明文 {@code http://} 地址会先发
+     * h2c 升级请求。Chroma 的 uvicorn 服务端不实现 h2c，
+     * 收到升级后的请求直接回 {@code 400 Invalid HTTP request received.} ——
+     * 现象是「建集合就失败」，而同一个请求用 curl 或 HTTP/1.1 却是 200，
+     * 排查时极易被误判成请求体格式写错了。
+     *
      * @return HTTP 客户端
      */
     @Bean
     public HttpClient memoryKbHttpClient() {
         return HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(CONNECT_TIMEOUT)
             .build();
     }

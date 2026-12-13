@@ -45,7 +45,10 @@ class ChromaClientIT {
         props.setTenant("default_tenant");
         props.setDatabase("default_database");
 
-        client = new ChromaClient(props, HttpClient.newHttpClient(), new ObjectMapper());
+        // 必须用 HTTP/1.1：JDK HttpClient 默认 HTTP/2，会对明文地址发 h2c 升级，
+        // 而 Chroma 的 uvicorn 服务端不支持 h2c，直接回 400。
+        client = new ChromaClient(props,
+            HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(), new ObjectMapper());
         collectionId = client.createCollection(COLLECTION_NAME);
     }
 

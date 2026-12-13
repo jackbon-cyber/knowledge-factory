@@ -48,7 +48,8 @@ class ChromaLongTermMemoryTest {
         props.setDatabase("default_database");
         props.setMemoryCollection(COLLECTION_NAME);
 
-        ChromaClient client = new ChromaClient(props, HttpClient.newHttpClient(), new ObjectMapper());
+        ChromaClient client = new ChromaClient(props,
+            HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(), new ObjectMapper());
         resolver = new ScopeResolver();
         memory = new ChromaLongTermMemory(client, stubEmbeddings(), props, resolver);
         scope = MemoryScope.of("tenant-" + UUID.randomUUID(), "owner-" + UUID.randomUUID());

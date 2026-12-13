@@ -60,7 +60,8 @@ class LongTermStoreTest {
         props.setDatabase("default_database");
         props.setMemoryCollection(COLLECTION_NAME);
 
-        ChromaClient client = new ChromaClient(props, HttpClient.newHttpClient(), new ObjectMapper());
+        ChromaClient client = new ChromaClient(props,
+            HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(), new ObjectMapper());
         resolver = new ScopeResolver();
         store = new ChromaLongTermStore(client, stubEmbeddings(), props, resolver);
         // 每次运行使用唯一的作用域，避免不同运行之间互相检索到对方的记录
