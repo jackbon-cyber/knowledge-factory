@@ -89,7 +89,10 @@ class SimpleKnowledgeWiringIT {
         props.setDatabase("default_database");
         props.setKnowledgeCollection(COLLECTION_NAME);
 
-        client = new ChromaClient(props, java.net.http.HttpClient.newHttpClient(),
+        // 必须用 HTTP/1.1：JDK HttpClient 默认 HTTP/2，会对明文地址发 h2c 升级，
+        // 而 Chroma 的 uvicorn 服务端不支持 h2c，直接回 400。
+        client = new ChromaClient(props, java.net.http.HttpClient.newBuilder()
+            .version(java.net.http.HttpClient.Version.HTTP_1_1).build(),
             new com.fasterxml.jackson.databind.ObjectMapper());
         store = new ChromaStore(client, localEmbeddings(), props);
         collectionId = client.createCollection(COLLECTION_NAME);
@@ -416,7 +419,8 @@ class SimpleKnowledgeWiringIT {
         props.setDatabase("default_database");
         props.setKnowledgeCollection(COLLECTION_NAME + "_real");
 
-        ChromaClient realClient = new ChromaClient(props, java.net.http.HttpClient.newHttpClient(),
+        ChromaClient realClient = new ChromaClient(props, java.net.http.HttpClient.newBuilder()
+            .version(java.net.http.HttpClient.Version.HTTP_1_1).build(),
             new com.fasterxml.jackson.databind.ObjectMapper());
         ChromaStore realStore = new ChromaStore(realClient, new EmbeddingService() {
             @Override

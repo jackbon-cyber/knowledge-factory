@@ -130,7 +130,10 @@ class QualityEvaluationIT {
             .as("桩段与真实段必须使用不同的集合名（否则集合维度会被先跑的那段钉死）")
             .isNotEqualTo(REAL_COLLECTION_NAME);
 
-        client = new ChromaClient(chromaProperties(STUB_COLLECTION_NAME), HttpClient.newHttpClient(), new ObjectMapper());
+        // 必须用 HTTP/1.1：JDK HttpClient 默认 HTTP/2，会对明文地址发 h2c 升级，
+        // 而 Chroma 的 uvicorn 服务端不支持 h2c，直接回 400。
+        client = new ChromaClient(chromaProperties(STUB_COLLECTION_NAME),
+            HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(), new ObjectMapper());
         collectionId = client.createCollection(STUB_COLLECTION_NAME);
     }
 
@@ -199,7 +202,8 @@ class QualityEvaluationIT {
         EmbeddingService realEmbeddings = new OpenAiCompatibleEmbeddingService(
             embeddingProps, HttpClient.newHttpClient(), new ObjectMapper());
 
-        ChromaClient realClient = new ChromaClient(props, HttpClient.newHttpClient(), new ObjectMapper());
+        ChromaClient realClient = new ChromaClient(props,
+            HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(), new ObjectMapper());
         String realCollectionId = realClient.createCollection(REAL_COLLECTION_NAME);
 
         IngestionService realIngestionService = new IngestionService(
